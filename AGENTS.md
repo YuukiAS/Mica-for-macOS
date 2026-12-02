@@ -32,7 +32,7 @@ Keep these identities stable unless the user explicitly approves a migration:
 
 ## Architecture
 
-Use a real Xcode project because ClickMate requires an embedded Finder Sync extension, entitlements and App Group communication.
+A real Xcode project will be required later because ClickMate needs an embedded Finder Sync extension, entitlements and App Group communication. It is not part of the current pre-UI core phase.
 
 The intended shape is:
 
@@ -52,6 +52,12 @@ Do not introduce:
 - a shell-script host;
 - unnecessary helper processes;
 - a permanent menu-bar item unless the user later asks for one.
+
+## Current development gate
+
+Until the user explicitly approves the UI/Xcode phase, product development is limited to command-line-testable core code. Do not create or modify an Xcode project, app target, Finder extension target, UI, entitlement, or real permission/deployment flow.
+
+During this gate, use only the existing command-line Swift toolchain, pure policy/state code, fixtures, mocks and temporary directories. Do not install or update development tools.
 
 ## Settings
 

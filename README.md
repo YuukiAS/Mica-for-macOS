@@ -56,4 +56,6 @@ The validated legacy Ctrl Wheel implementation is preserved in [`legacy/ctrl-whe
 
 ## Status
 
-Phase 0 is complete. No Mica build has been deployed yet, and the existing Ctrl Wheel deployment remains unchanged. Phase 1 is split into the unified shell/permission UX, Ctrl Wheel + Auto Quit, NoBadge, and ClickMate migration stages. The ClickMate integration uses a real Xcode project with an embedded Finder Sync extension, while redundant background-helper duties should move into Mica's main process when feasible. See [ROADMAP.md](ROADMAP.md) for the controlled migration plan.
+Phase 1A0 — Pre-UI Core Foundation is complete. The repository now has a command-line-tested Swift package for four-module state/readiness, versioned preferences, the migrated Ctrl Wheel policy, the complete Auto Quit state machine, NoBadge and ClickMate frozen core baselines, and the stable [Core Contract](docs/CORE_CONTRACT.md).
+
+No Mica app, Xcode project, UI, permission flow or deployment has been created. Existing Ctrl Wheel, NoBadge and ClickMate installations remain unchanged. The Xcode/app/Finder-extension/UI phases stay deferred until the user explicitly approves them; see [ROADMAP.md](ROADMAP.md).

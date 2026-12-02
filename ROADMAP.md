@@ -295,7 +295,40 @@ Status: **DONE**
 
 The next stage is Phase 1: build the unified Mica candidate from the preserved legacy baseline. License selection remains deferred until before the first public release unless the user chooses it earlier.
 
-## Phase 1A — unified shell, settings and permission UX
+## Phase 1A0 — Pre-UI Core Foundation
+
+Status: **DONE**
+
+Completed without Xcode or real system integration:
+
+- root Swift package and command-line test suite;
+- four-module and ClickMate feature desired-state/runtime-state model;
+- on-demand permission/setup requirement and readiness model;
+- versioned `MicaPreferences` with safe defaults and memory/file stores;
+- Ctrl Wheel policy migration with legacy thresholds, cooldowns, gesture/inertia handling, passthrough and second-confirmation contract;
+- complete Auto Quit allowlist/PID/window/recheck/termination-request state machine;
+- frozen NoBadgeCore baseline from commit `795f37f02bb6b05f4813bc0e86e3616f3a093ff1`;
+- frozen ClickMate backend subset from commit `ad73e61570b4a2302a8207246b172fdbc958d038`;
+- `docs/CORE_CONTRACT.md` for later UI/platform adapters;
+- `scripts/verify-core.sh` offline verification entry point.
+
+Explicitly deferred until the user approves the UI/Xcode phase:
+
+- Xcode project;
+- `Mica.app` target;
+- Finder Sync extension target;
+- entitlements and App Group;
+- SwiftUI/AppKit settings UI and visual design;
+- actual TCC permission checks/requests and System Settings links;
+- LaunchAgent, installer, app bundle and real deployment;
+- real Finder, screenshot, application, badge and event-tap adapters;
+- real-device regression.
+
+Phase 1B, 1C and 1D are not complete. Only their command-line-testable core prerequisites and frozen migration baselines were completed here.
+
+## Phase 1A — unified shell, settings and permission UX (DEFERRED)
+
+Status: **DEFERRED until explicit user approval of the UI/Xcode phase**
 
 Goal: establish the real Mica application architecture before feature migration.
 
@@ -323,6 +356,8 @@ Acceptance:
 
 ## Phase 1B — Ctrl Wheel + Auto Quit
 
+Status: **NOT COMPLETE — core policies are ready; app/platform integration is deferred**
+
 Goal: migrate the small modules first.
 
 Work:
@@ -340,6 +375,8 @@ Acceptance:
 - current deployed Ctrl Wheel remains untouched.
 
 ## Phase 1C — NoBadge migration
+
+Status: **NOT COMPLETE — frozen core/config contract is ready; platform integration is deferred**
 
 Goal: migrate NoBadge core/recovery without standalone-product baggage.
 
@@ -360,6 +397,8 @@ Acceptance:
 - standalone NoBadge remains untouched.
 
 ## Phase 1D — ClickMate migration
+
+Status: **NOT COMPLETE — backend subset/config contract is ready; Finder/UI integration is deferred**
 
 Goal: migrate validated ClickMate into Mica while reducing redundant app/helper infrastructure.
 
