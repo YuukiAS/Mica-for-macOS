@@ -6,10 +6,11 @@ This repository is the sole product source of truth for **Mica for macOS**.
 
 Mica is a small native macOS helper for focused quality-of-life fixes. Keep it narrow, auditable, easy to disable, and easy to remove.
 
-v1.0 starts with two modules:
+v1.0 starts with three modules:
 
 - Ctrl Wheel;
-- Auto Quit.
+- Auto Quit;
+- NoBadge.
 
 Future small modules may be added only after a real user need appears.
 
@@ -77,6 +78,8 @@ Initial/default Auto Quit candidates are:
 - Markdown Preview: `doc.md-preview`
 - IINA: `com.colliderli.iina`
 
+NoBadge owns its managed-app and selected-Focus settings. The Mac mini migration baseline is WeChat (`com.tencent.xinWeChat`) following Do Not Disturb.
+
 ## Ctrl Wheel migration rule
 
 The Ctrl Wheel snapshot in `legacy/ctrl-wheel/`, imported from `YuukiAS/Local_Compute_Infrastructure/macos/ctrl-wheel/`, is the already validated implementation currently represented by the legacy Mac mini deployment.
@@ -104,9 +107,23 @@ Use normal application termination semantics. Do not use `kill`, `killall`, or m
 
 Removing an app from the allowlist stops future Auto Quit handling for that app. Disabling the Auto Quit module stops monitoring while preserving the saved allowlist.
 
+## NoBadge migration rule
+
+Migration sources are `YuukiAS/NoBadge`, validated deployed commit `795f37f02bb6b05f4813bc0e86e3616f3a093ff1`, and the Local Compute deployment record.
+
+Preserve Focus decoding, badge hide/restore policy, compatibility checks, restoration journal and recovery behavior before refactoring. Do not reimplement private notification-preference mutation from scratch if the validated core can be migrated.
+
+Mica does not inherit standalone NoBadge concerns such as Sparkle/self-update, purchase/license UI, review prompts, menu-bar lifecycle or standalone login startup.
+
+NoBadge must be independently toggleable. Turning it off must leave badges restored or recovery pending. Copied/adapted NoBadge code must preserve MIT attribution/license requirements.
+
 ## Permissions
 
-Use the minimum macOS permissions needed for the implemented behavior.
+Use the minimum macOS permissions needed for each module.
+
+Ctrl Wheel requires Accessibility/device-control permission. Auto Quit may require Accessibility. NoBadge requires Full Disk Access.
+
+Missing Full Disk Access must affect only NoBadge. Missing Accessibility must not corrupt NoBadge recovery state.
 
 Do not proactively open System Settings or trigger permission prompts during offline verification.
 
@@ -137,8 +154,7 @@ Explicitly out of scope:
 - AltTab;
 - Sleight;
 - ClickMate;
-- NoBadge;
-- Edge update governance;
+ - Edge update governance;
 - local AI/agent services;
 - storage/network/Finder/system-settings governance.
 
@@ -156,6 +172,7 @@ Before any real migration:
 4. validate module toggles;
 5. perform Auto Quit regression;
 6. validate Auto Quit add/remove behavior;
-7. retire the old Ctrl Wheel only after all checks pass.
+7. perform NoBadge hide/restore and recovery regression;
+8. retire old Ctrl Wheel and standalone NoBadge only after their Mica replacements pass.
 
 Keep logs low-volume and operational. Never log document titles, user text, window contents, credentials, or raw input events.
