@@ -4,10 +4,11 @@
 
 Mica for macOS is the standalone product owner for the small native macOS helpers previously planned or implemented inside `YuukiAS/Local_Compute_Infrastructure`.
 
-v1.0 starts with two modules:
+v1.0 starts with three modules:
 
 - **Ctrl Wheel** — migrate the already validated Edge / Acrobat `Control + wheel` behavior.
 - **Auto Quit** — automatically quit user-selected macOS apps after their last real window is closed.
+- **NoBadge** — follow selected Focus modes and suppress/restore selected Dock notification badges using the validated NoBadge behavior as the migration baseline.
 
 The product is intentionally extensible at the feature level: future small macOS quality-of-life modules may be added when a real need appears. Each module must have its own user-facing enable/disable toggle. This is not a plugin framework and does not imply dynamic module loading.
 
@@ -68,6 +69,7 @@ Every module must have an independent toggle:
 
 - **Ctrl Wheel**: on/off;
 - **Auto Quit**: on/off;
+- **NoBadge**: on/off;
 - future modules: the same pattern.
 
 Turning a module off should stop that module's observers/event handling without requiring a logout or separate daemon. Turning it on should activate the module in the existing Mica process.
@@ -75,6 +77,18 @@ Turning a module off should stop that module's observers/event handling without 
 Preferences should use Mica's own persistent user settings, such as `UserDefaults` under the Mica bundle identity. Machine-specific repositories must not become the source of truth for ordinary Mica feature preferences.
 
 This settings model is intentionally small. Do not build a generic plugin manager, module marketplace, scripting UI or dynamic loader.
+
+## Permissions model
+
+Permissions are module-specific even though they belong to the same Mica app identity.
+
+- Ctrl Wheel requires Accessibility / device-control permission.
+- Auto Quit may require Accessibility for reliable window observation.
+- NoBadge requires Full Disk Access because the validated implementation reads private Focus state and changes notification preferences.
+
+Missing Full Disk Access must disable or report only NoBadge; Ctrl Wheel and Auto Quit must remain usable. Missing Accessibility must not corrupt NoBadge recovery state. Offline verification must never change TCC state or trigger permission prompts.
+
+Granting Full Disk Access to Mica gives the whole Mica process that broad permission. Mica must not use it outside the NoBadge code path.
 
 ## v1.0 behavior
 
@@ -141,15 +155,32 @@ Required semantics for every selected application:
 
 Do not use `kill`, `killall`, `kill -9`, or patch target applications.
 
+### NoBadge
+
+Migration sources:
+
+- source repository: `YuukiAS/NoBadge`;
+- validated deployed commit: `795f37f02bb6b05f4813bc0e86e3616f3a093ff1`;
+- validated release: `v0.1.48-yuukias.1`;
+- Mac mini deployment record: `YuukiAS/Local_Compute_Infrastructure/macos/nobadge/README.md`.
+
+Preserve the validated Focus decoding, badge hide/restore policy, compatibility checks, restoration journal and recovery behavior before refactoring. The current Mac mini baseline is WeChat (`com.tencent.xinWeChat`) following Do Not Disturb.
+
+Mica should migrate the NoBadge core behavior rather than reimplement private notification-preference mutation from scratch. Standalone NoBadge concerns such as Sparkle/self-update, purchase/license UI, review prompts, menu-bar lifecycle and its own Open at Login handling do not belong in Mica.
+
+NoBadge has its own toggle. Turning it off must leave badges safely restored or recovery pending rather than stranding hidden state. Its settings should expose managed apps, selected Focus modes and permission/recovery status.
+
+The NoBadge source is MIT licensed; copied or adapted code must preserve required attribution and license notices.
+
 ## Technical shape
 
 v1.0 should remain:
 
 `one LSUIElement app + one user LaunchAgent + one fixed TCC identity + independent internal modules + one minimal settings window + one logging/install/release path`
 
-Ctrl Wheel and Auto Quit share the AppKit / CFRunLoop process but maintain separate state.
+Ctrl Wheel, Auto Quit and NoBadge share the AppKit / CFRunLoop process but maintain separate state.
 
-Auto Quit window work must not block the Ctrl Wheel event callback.
+Auto Quit or NoBadge work must not block the Ctrl Wheel event callback. NoBadge recovery/journaling must remain transactional and independent of other module state.
 
 The app may use a small internal module registry or explicit module list so settings toggles can start/stop modules consistently. Keep this compile-time and simple; do not create a plugin framework or dynamic loading system.
 
@@ -161,7 +192,7 @@ The app may use a small internal module registry or explicit module list so sett
 - AltTab;
 - Sleight;
 - qView / MacPacker / iTerm2 and other unrelated third-party apps;
-- ClickMate / NoBadge;
+- ClickMate;
 - ncmdump and other on-demand CLIs;
 - Edge update governance;
 - local AI / agent services;
@@ -171,6 +202,8 @@ The app may use a small internal module registry or explicit module list so sett
 - generic automation engine.
 
 Third-party apps such as Preview, Markdown Preview and IINA may be Auto Quit targets; their source or configuration does not become part of Mica.
+
+ClickMate remains separate because it owns a Finder Extension, a dedicated helper, directory-access permissions and Finder-specific regression/release behavior. Folding it into Mica would materially increase architecture and maintenance cost.
 
 ## Phase 0 — repository split and ownership freeze
 
@@ -184,7 +217,7 @@ Status: **DONE**
 - validated Ctrl Wheel product source, tests and packaging snapshot imported into `legacy/ctrl-wheel/`;
 - Local Compute reduced to current machine deployment facts;
 - current legacy Ctrl Wheel deployment left running and not migrated;
-- Auto Quit not implemented.
+- Auto Quit and the Mica NoBadge module are not implemented.
 
 The next stage is Phase 1: build the unified Mica candidate from the preserved legacy baseline. License selection remains deferred until before the first public release unless the user chooses it earlier.
 
@@ -195,17 +228,19 @@ Goal: create a buildable, testable Mica candidate without changing the Mac mini 
 Work:
 
 1. use `legacy/ctrl-wheel/` as the frozen Ctrl Wheel behavior and packaging reference;
-2. establish the smallest Mica app/run loop;
+2. import a frozen NoBadge migration baseline from validated commit `795f37f02bb6b05f4813bc0e86e3616f3a093ff1`, including the core/tests needed to preserve hide/restore and recovery behavior;
+3. establish the smallest Mica app/run loop;
 3. add a minimal settings window that appears on manual app open but not login-background launch;
 4. implement persistent per-module toggles;
 5. attach Ctrl Wheel as the first internal module with behavior preserved;
 6. implement Auto Quit as the second module;
 7. implement the editable Auto Quit application allowlist;
-8. seed/validate the initial candidates Preview, Markdown Preview and IINA;
-9. keep Auto Quit policy testable without real apps;
-10. create one `Info.plist`, one LaunchAgent, one install/update/uninstall path and one `verify.sh`;
-11. use `Mica.app` and `org.yuukias.mica.macos`;
-12. run only offline verification.
+9. seed/validate the initial Auto Quit candidates Preview, Markdown Preview and IINA;
+10. integrate NoBadge as the third module while removing standalone-product UI/update/licensing concerns;
+11. keep Auto Quit and NoBadge policy testable without touching real apps or notification databases;
+12. create one `Info.plist`, one LaunchAgent, one install/update/uninstall path and one `verify.sh`;
+13. use `Mica.app` and `org.yuukias.mica.macos`;
+14. run only offline verification.
 
 Acceptance:
 
@@ -214,6 +249,9 @@ Acceptance:
 - Auto Quit tests cover initial zero-window state, arming, multi-window state, minimized windows, delayed cancel, confirmed quit, duplicate zero events, process exit and PID replacement;
 - Auto Quit allowlist tests cover add, remove, persistence and identity by bundle ID;
 - disabling Auto Quit stops monitoring while preserving the configured allowlist;
+- NoBadge migration tests preserve Focus detection, hide/restore decisions, journal/recovery semantics and the current WeChat + Do Not Disturb baseline;
+- disabling NoBadge stops badge changes while preserving configuration and safe recovery;
+- missing Full Disk Access affects only NoBadge;
 - manual-open versus background-launch behavior is testable;
 - app bundle builds;
 - ad-hoc signature, bundle identifier and plist validation pass;
@@ -222,7 +260,7 @@ Acceptance:
 
 ## Phase 2 — controlled Mac mini migration
 
-Goal: replace the deployed Ctrl Wheel with Mica once, then validate both modules and settings behavior.
+Goal: replace the deployed Ctrl Wheel and standalone NoBadge with one Mica installation, then validate all three modules and settings behavior.
 
 Sequence:
 
@@ -235,7 +273,9 @@ Sequence:
 7. validate module toggles;
 8. validate Auto Quit with Preview, Markdown Preview and IINA;
 9. validate add/remove application behavior;
-10. retire the old Ctrl Wheel only after all checks pass.
+10. authorize Full Disk Access when enabling NoBadge;
+11. validate NoBadge with WeChat + Do Not Disturb, including restoration/recovery;
+12. retire the old Ctrl Wheel and standalone NoBadge only after their Mica replacements pass.
 
 Ctrl Wheel real-device checks:
 
@@ -261,7 +301,9 @@ Auto Quit real-device checks:
 - toggling Auto Quit off stops handling but keeps the list;
 - toggling Auto Quit on resumes handling.
 
-Migration failure restores the old Ctrl Wheel first. Never leave both helpers intentionally active.
+NoBadge real-device checks must confirm that Do Not Disturb hides the WeChat Dock badge, Focus off restores the previous state, disabling the module does not strand hidden state, relaunch recovers pending state, unrelated badges remain unchanged, and missing Full Disk Access does not break the other modules.
+
+Migration failure restores the legacy component that failed. Never intentionally leave old and new implementations handling the same behavior simultaneously.
 
 ## Phase 3 — v1.0 release
 
