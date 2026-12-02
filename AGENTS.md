@@ -79,7 +79,7 @@ Initial/default Auto Quit candidates are:
 
 ## Ctrl Wheel migration rule
 
-The deployed Ctrl Wheel in `YuukiAS/Local_Compute_Infrastructure/macos/ctrl-wheel/` is an already validated implementation.
+The Ctrl Wheel snapshot in `legacy/ctrl-wheel/`, imported from `YuukiAS/Local_Compute_Infrastructure/macos/ctrl-wheel/`, is the already validated implementation currently represented by the legacy Mac mini deployment.
 
 During migration:
 

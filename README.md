@@ -42,10 +42,8 @@ This repository is the canonical source for Mica for macOS source code, tests, s
 
 `YuukiAS/Local_Compute_Infrastructure` only records machine-specific deployment facts such as the installed version, permissions, login startup state, validation results, and recovery notes.
 
-The existing Ctrl Wheel implementation remains temporarily in Local Compute only as the currently deployed migration source until Mica passes real-device regression testing.
+The validated legacy Ctrl Wheel product implementation is preserved in [`legacy/ctrl-wheel/`](legacy/ctrl-wheel/) as the Phase 1 behavior-migration and regression baseline. Local Compute retains only machine-specific facts about the still-running legacy deployment.
 
 ## Status
 
-Repository bootstrap and migration are in progress. The implementation plan is in [ROADMAP.md](ROADMAP.md).
-
-No Mica build has been deployed yet. The existing Ctrl Wheel deployment remains unchanged until the controlled migration phase.
+Phase 0 is complete. No Mica build has been deployed yet, and the existing Ctrl Wheel deployment remains unchanged. Phase 1 will use the preserved legacy baseline to build the unified Mica app. Auto Quit has not been implemented. See [ROADMAP.md](ROADMAP.md) for the controlled migration plan.

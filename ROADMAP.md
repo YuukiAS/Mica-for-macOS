@@ -50,7 +50,7 @@ Only machine facts after migration:
 - recovery/uninstall notes;
 - pointer back to this repository.
 
-The old Ctrl Wheel implementation in Local Compute remains temporarily as the currently deployed migration source until Mica passes real-device regression. New Mica product development happens here.
+The validated old Ctrl Wheel product implementation is preserved in this repository under `legacy/ctrl-wheel/`. Local Compute retains only machine-specific facts about the still-running legacy deployment. New Mica product development happens here.
 
 ## Settings model
 
@@ -82,7 +82,7 @@ This settings model is intentionally small. Do not build a generic plugin manage
 
 Source of migration behavior:
 
-`YuukiAS/Local_Compute_Infrastructure/macos/ctrl-wheel/`
+`legacy/ctrl-wheel/`, imported from `YuukiAS/Local_Compute_Infrastructure/macos/ctrl-wheel/`
 
 Targets:
 
@@ -174,25 +174,19 @@ Third-party apps such as Preview, Markdown Preview and IINA may be Auto Quit tar
 
 ## Phase 0 — repository split and ownership freeze
 
-Status: **IN PROGRESS**
-
-Already completed:
+Status: **DONE**
 
 - public repository `YuukiAS/Mica-for-macOS` created;
 - product name and product identity selected;
 - repository README / AGENTS / ROADMAP bootstrap created;
-- future Auto Quit development redirected here.
+- `YuukiAS/Mica-for-macOS` registered as the external product owner in Local Compute;
+- duplicate transitional Auto Quit/Mica ROADMAP removed from Local Compute;
+- validated Ctrl Wheel product source, tests and packaging snapshot imported into `legacy/ctrl-wheel/`;
+- Local Compute reduced to current machine deployment facts;
+- current legacy Ctrl Wheel deployment left running and not migrated;
+- Auto Quit not implemented.
 
-Remaining:
-
-1. register `YuukiAS/Mica-for-macOS` as the external product owner in Local Compute;
-2. remove the duplicate transitional Auto Quit/Mica ROADMAP from Local Compute;
-3. migrate the validated Ctrl Wheel source into this repository as the migration baseline;
-4. confirm old Ctrl Wheel remains only as a temporary migration source and current deployed implementation;
-5. do not move or stop the deployed Ctrl Wheel yet;
-6. defer license selection until before the first public release unless the user chooses it earlier.
-
-Phase 0 is complete when Local Compute no longer acts as a second planning/source tree for Mica.
+The next stage is Phase 1: build the unified Mica candidate from the preserved legacy baseline. License selection remains deferred until before the first public release unless the user chooses it earlier.
 
 ## Phase 1 — unified offline candidate
 
@@ -200,7 +194,7 @@ Goal: create a buildable, testable Mica candidate without changing the Mac mini 
 
 Work:
 
-1. migrate the existing Ctrl Wheel source/tests and necessary packaging logic into this repository;
+1. use `legacy/ctrl-wheel/` as the frozen Ctrl Wheel behavior and packaging reference;
 2. establish the smallest Mica app/run loop;
 3. add a minimal settings window that appears on manual app open but not login-background launch;
 4. implement persistent per-module toggles;
@@ -281,7 +275,7 @@ After Phase 2 passes:
 6. tag `v1.0.0`;
 7. publish GitHub Release **Mica for macOS v1.0.0**;
 8. update Local Compute with only the final Mac mini deployment facts;
-9. remove the obsolete Ctrl Wheel source copy from Local Compute once rollback no longer depends on it.
+9. update Local Compute with the retired legacy deployment and final recovery facts.
 
 ## After v1.0
 
