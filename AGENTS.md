@@ -4,12 +4,16 @@
 
 This repository is the sole product source of truth for **Mica for macOS**.
 
-Mica is a small native macOS background helper. Keep it narrow, auditable, and easy to remove.
+Mica is a small native macOS helper for focused quality-of-life fixes. Keep it narrow, auditable, easy to disable, and easy to remove.
 
-v1.0 contains only:
+v1.0 starts with two modules:
 
 - Ctrl Wheel;
 - Auto Quit.
+
+Future small modules may be added only after a real user need appears.
+
+Every feature module must expose an independent user-facing enable/disable toggle.
 
 Do not add unrelated macOS automation merely because it could technically run in the same process.
 
@@ -30,20 +34,48 @@ Prefer one lightweight Swift/AppKit process with independent internal modules.
 
 The intended shape is:
 
-`one LSUIElement app + one user LaunchAgent + one fixed TCC identity + one logging/install/release path`
+`one LSUIElement app + one user LaunchAgent + one fixed TCC identity + one minimal settings window + one logging/install/release path`
 
-Keep Ctrl Wheel and Auto Quit state separate. A slow Auto Quit window check must never block the Ctrl Wheel event callback.
+Login-background launch must not open the settings window. Manually opening Mica should show the settings window.
+
+Keep module state separate. Slow Auto Quit work must never block the Ctrl Wheel event callback.
+
+A small compile-time module list/registry is acceptable to drive module toggles and settings sections. Do not turn it into a plugin system.
 
 Do not introduce:
 
-- plugin systems;
 - dynamic module loading;
-- menu bar UI;
-- settings windows;
+- a plugin marketplace;
 - a general automation framework;
 - a shell-script host;
 - subprocess isolation unless a real fault requires it;
+- a permanent menu-bar item unless the user later asks for one;
 - Xcode project or Swift Package solely for abstraction if direct `swiftc` remains sufficient.
+
+## Settings
+
+Persist ordinary Mica preferences under Mica's own application settings, such as `UserDefaults`.
+
+Each module must have its own toggle.
+
+Toggling a module off should stop its observers/event handling without deleting its saved settings. Toggling it back on should restore the module without a logout.
+
+Auto Quit additionally owns a user-editable application allowlist.
+
+The allowlist must:
+
+- use bundle identifiers as stable identity;
+- display friendly app names/icons when available;
+- support adding an installed `.app` through a native picker;
+- support removing entries;
+- persist across launches;
+- take effect without source-code changes.
+
+Initial/default Auto Quit candidates are:
+
+- Preview: `com.apple.Preview`
+- Markdown Preview: `doc.md-preview`
+- IINA: `com.colliderli.iina`
 
 ## Ctrl Wheel migration rule
 
@@ -56,20 +88,21 @@ During migration:
 - keep the existing deployed Ctrl Wheel running until Mica has passed real-device regression testing;
 - do not change the old installation during offline implementation phases.
 
+Ctrl Wheel must be independently toggleable in Mica.
+
 ## Auto Quit rule
 
-Initial targets are fixed:
+Auto Quit targets are configurable, not hard-coded to a permanent fixed list.
 
-- Preview: `com.apple.Preview`
-- Markdown Preview: `doc.md-preview`
-
-A target process must first be observed with at least one real window before becoming armed.
+For every selected target, a process must first be observed with at least one real window before becoming armed.
 
 After the last real window disappears, wait about 600 ms and recheck the same process. Quit only if it is still running and still has zero real windows.
 
 Minimizing, hiding, changing Spaces, or losing focus must not trigger a quit.
 
 Use normal application termination semantics. Do not use `kill`, `killall`, or modify target application binaries.
+
+Removing an app from the allowlist stops future Auto Quit handling for that app. Disabling the Auto Quit module stops monitoring while preserving the saved allowlist.
 
 ## Permissions
 
@@ -85,6 +118,7 @@ This repository owns:
 
 - source code;
 - tests;
+- settings UI and persistent Mica preferences;
 - app identity and plist files;
 - LaunchAgent template;
 - install/update/uninstall/verify scripts;
@@ -108,6 +142,8 @@ Explicitly out of scope:
 - local AI/agent services;
 - storage/network/Finder/system-settings governance.
 
+Third-party apps may be Auto Quit targets without becoming Mica-owned software.
+
 ## Safety and verification
 
 Do not install or replace the deployed helper during an offline implementation phase.
@@ -117,7 +153,9 @@ Before any real migration:
 1. build and verify the candidate;
 2. retain a working rollback path to the old Ctrl Wheel;
 3. perform Ctrl Wheel regression first;
-4. perform Auto Quit regression second;
-5. retire the old Ctrl Wheel only after both pass.
+4. validate module toggles;
+5. perform Auto Quit regression;
+6. validate Auto Quit add/remove behavior;
+7. retire the old Ctrl Wheel only after all checks pass.
 
 Keep logs low-volume and operational. Never log document titles, user text, window contents, credentials, or raw input events.
