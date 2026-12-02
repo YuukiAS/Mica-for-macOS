@@ -6,11 +6,12 @@ This repository is the sole product source of truth for **Mica for macOS**.
 
 Mica is a small native macOS helper for focused quality-of-life fixes. Keep it narrow, auditable, easy to disable, and easy to remove.
 
-v1.0 starts with three modules:
+v1.0 starts with four modules:
 
 - Ctrl Wheel;
 - Auto Quit;
-- NoBadge.
+- NoBadge;
+- ClickMate.
 
 Future small modules may be added only after a real user need appears.
 
@@ -31,15 +32,15 @@ Keep these identities stable unless the user explicitly approves a migration:
 
 ## Architecture
 
-Prefer one lightweight Swift/AppKit process with independent internal modules.
+Use a real Xcode project because ClickMate requires an embedded Finder Sync extension, entitlements and App Group communication.
 
 The intended shape is:
 
-`one LSUIElement app + one user LaunchAgent + one fixed TCC identity + one minimal settings window + one logging/install/release path`
+`Mica.app main/background process + embedded Finder Sync extension + only the minimum additional helper target proven necessary + one settings/release path`
 
 Login-background launch must not open the settings window. Manually opening Mica should show the settings window.
 
-Keep module state separate. Slow Auto Quit work must never block the Ctrl Wheel event callback.
+Keep module state separate. Slow Auto Quit, NoBadge, Finder or file-task work must never block the Ctrl Wheel event callback. The existing ClickMate background-helper responsibilities should move into the always-running Mica process when technically safe; retain a helper only when a documented system constraint requires it.
 
 A small compile-time module list/registry is acceptable to drive module toggles and settings sections. Do not turn it into a plugin system.
 
@@ -49,15 +50,14 @@ Do not introduce:
 - a plugin marketplace;
 - a general automation framework;
 - a shell-script host;
-- subprocess isolation unless a real fault requires it;
-- a permanent menu-bar item unless the user later asks for one;
-- Xcode project or Swift Package solely for abstraction if direct `swiftc` remains sufficient.
+- unnecessary helper processes;
+- a permanent menu-bar item unless the user later asks for one.
 
 ## Settings
 
 Persist ordinary Mica preferences under Mica's own application settings, such as `UserDefaults`.
 
-Each module must have its own toggle.
+Each top-level module must have its own toggle. ClickMate may also keep feature-level toggles where Finder Tools, Finder Cut and Screenshots require different setup or permissions.
 
 Toggling a module off should stop its observers/event handling without deleting its saved settings. Toggling it back on should restore the module without a logout.
 
@@ -117,17 +117,54 @@ Mica does not inherit standalone NoBadge concerns such as Sparkle/self-update, p
 
 NoBadge must be independently toggleable. Turning it off must leave badges restored or recovery pending. Copied/adapted NoBadge code must preserve MIT attribution/license requirements.
 
+## ClickMate migration rule
+
+Source:
+
+- repository `YuukiAS/ClickMate`;
+- branch `fix/hide-dock-icon`;
+- validated build 1.3.7 build 17;
+- validated commit `ad73e61570b4a2302a8207246b172fdbc958d038`;
+- release `v1.3.7-yuukias.4`;
+- Local Compute deployment record.
+
+Preserve Finder menus, file utilities, archive editing, Finder Cut and optional screenshots before redesign.
+
+The build-17 Finder Cut login-session event-posting behavior is a regression requirement.
+
+Migrate Finder Sync as an embedded Mica extension. Attempt to absorb the old ClickMateHelper runtime into Mica's always-running main process; retain a helper only if a concrete macOS lifecycle/entitlement constraint requires it.
+
+ClickMate permissions are feature-gated: Finder Tools → extension/folder setup, Finder Cut → Accessibility, Screenshots → Screen Recording. Full Disk Access is not requested merely because ClickMate exists.
+
+Preserve ClickMate MIT attribution.
+
 ## Permissions
 
-Use the minimum macOS permissions needed for each module.
+Permission/setup is gated by explicit user intent.
 
-Ctrl Wheel requires Accessibility/device-control permission. Auto Quit may require Accessibility. NoBadge requires Full Disk Access.
+Login/background launch must never prompt for unrelated permissions.
 
-Missing Full Disk Access must affect only NoBadge. Missing Accessibility must not corrupt NoBadge recovery state.
+Only after the user enables a module or ClickMate sub-feature:
 
-Do not proactively open System Settings or trigger permission prompts during offline verification.
+1. check the permission/setup needed by that feature;
+2. request it or offer an Open System Settings action;
+3. show setup-required until complete;
+4. keep unrelated modules active.
 
-Tests and `verify.sh` must not alter TCC state or terminate real user applications.
+Disabling a feature does not attempt to revoke macOS TCC permission automatically.
+
+Permission mapping:
+
+- Ctrl Wheel → Accessibility/device-control;
+- Auto Quit → Accessibility if required;
+- NoBadge → Full Disk Access;
+- ClickMate Finder Tools → Finder extension + selected-folder access;
+- ClickMate Finder Cut → Accessibility;
+- ClickMate Screenshots/scrolling capture → Screen Recording;
+- ClickMate broader disk access → Full Disk Access only when validated diagnostics show it is actually needed.
+
+Offline verification must never alter TCC state, enable extensions, open System Settings or trigger permission prompts.
+
 
 ## Repository boundaries
 
@@ -153,7 +190,6 @@ Explicitly out of scope:
 - BetterDisplay;
 - AltTab;
 - Sleight;
-- ClickMate;
  - Edge update governance;
 - local AI/agent services;
 - storage/network/Finder/system-settings governance.
@@ -173,6 +209,7 @@ Before any real migration:
 5. perform Auto Quit regression;
 6. validate Auto Quit add/remove behavior;
 7. perform NoBadge hide/restore and recovery regression;
-8. retire old Ctrl Wheel and standalone NoBadge only after their Mica replacements pass.
+8. perform ClickMate Finder-menu/Finder-Cut regression with only the enabled feature permissions;
+9. retire each legacy component only after its Mica replacement passes.
 
 Keep logs low-volume and operational. Never log document titles, user text, window contents, credentials, or raw input events.
