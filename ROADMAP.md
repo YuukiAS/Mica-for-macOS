@@ -4,11 +4,12 @@
 
 Mica for macOS is the standalone product owner for the small native macOS helpers previously planned or implemented inside `YuukiAS/Local_Compute_Infrastructure`.
 
-v1.0 starts with three modules:
+v1.0 starts with four modules:
 
 - **Ctrl Wheel** — migrate the already validated Edge / Acrobat `Control + wheel` behavior.
 - **Auto Quit** — automatically quit user-selected macOS apps after their last real window is closed.
 - **NoBadge** — follow selected Focus modes and suppress/restore selected Dock notification badges using the validated NoBadge behavior as the migration baseline.
+- **ClickMate** — migrate the validated Finder tools, Finder Cut, file utilities and optional screenshot features into Mica while preserving the required Finder Sync extension boundary.
 
 The product is intentionally extensible at the feature level: future small macOS quality-of-life modules may be added when a real need appears. Each module must have its own user-facing enable/disable toggle. This is not a plugin framework and does not imply dynamic module loading.
 
@@ -24,7 +25,7 @@ Frozen unless the user explicitly changes it:
 - bundle identifier: `org.yuukias.mica.macos`
 - LaunchAgent label: `org.yuukias.mica.macos`
 
-The new identity intentionally replaces the historical Ctrl Wheel identity `org.yuukias.acrobat-ctrl-wheel`. The Mac mini is therefore expected to require one new Accessibility authorization during the controlled migration phase.
+The controlled migration replaces the standalone Ctrl Wheel, NoBadge and ClickMate product identities only after their corresponding Mica modules pass real-device regression.
 
 ## Ownership boundary
 
@@ -70,7 +71,10 @@ Every module must have an independent toggle:
 - **Ctrl Wheel**: on/off;
 - **Auto Quit**: on/off;
 - **NoBadge**: on/off;
+- **ClickMate**: on/off;
 - future modules: the same pattern.
+
+ClickMate may additionally retain feature-level toggles for Finder Tools, Finder Cut and Screenshots because those capabilities require different setup and permissions.
 
 Turning a module off should stop that module's observers/event handling without requiring a logout or separate daemon. Turning it on should activate the module in the existing Mica process.
 
@@ -80,15 +84,36 @@ This settings model is intentionally small. Do not build a generic plugin manage
 
 ## Permissions model
 
-Permissions are module-specific even though they belong to the same Mica app identity.
+Mica requests permissions only after explicit user intent. Login/background launch must not prompt for unrelated permissions.
 
-- Ctrl Wheel requires Accessibility / device-control permission.
-- Auto Quit may require Accessibility for reliable window observation.
-- NoBadge requires Full Disk Access because the validated implementation reads private Focus state and changes notification preferences.
+The flow is:
 
-Missing Full Disk Access must disable or report only NoBadge; Ctrl Wheel and Auto Quit must remain usable. Missing Accessibility must not corrupt NoBadge recovery state. Offline verification must never change TCC state or trigger permission prompts.
+1. the user enables a module or ClickMate sub-feature;
+2. Mica checks only the permission/setup required by that feature;
+3. if missing, the feature enters an Enabled — Setup required state;
+4. Mica requests the permission or offers an Open System Settings action only from that user-initiated flow;
+5. unrelated modules remain active;
+6. background launch does not repeatedly nag.
 
-Granting Full Disk Access to Mica gives the whole Mica process that broad permission. Mica must not use it outside the NoBadge code path.
+Disabling a feature stops its behavior but does not try to revoke macOS TCC permission automatically.
+
+Permission/setup mapping:
+
+| Feature | Required setup |
+| --- | --- |
+| Ctrl Wheel | Accessibility / device-control |
+| Auto Quit | Accessibility if reliable window observation requires it |
+| NoBadge | Full Disk Access |
+| ClickMate Finder Tools | embedded Finder Sync extension enabled + access to selected/monitored folders |
+| ClickMate Finder Cut | Accessibility |
+| ClickMate Screenshots / scrolling capture | Screen Recording |
+| ClickMate broader disk access | folder authorization first; Full Disk Access only when validated diagnostics show a real need |
+
+Accessibility is shared by the Mica app identity once granted, but every feature still respects its own toggle.
+
+Full Disk Access is process-wide once granted. Mica must use it only in code paths that actually require it. Missing Full Disk Access must not break Ctrl Wheel, Auto Quit, or ClickMate capabilities that do not require it. Missing Screen Recording affects only screenshot features. Missing Finder extension setup affects only Finder integration.
+
+Offline verification must never alter TCC state, enable extensions, open System Settings, or trigger permission prompts.
 
 ## v1.0 behavior
 
@@ -172,17 +197,68 @@ NoBadge has its own toggle. Turning it off must leave badges safely restored or 
 
 The NoBadge source is MIT licensed; copied or adapted code must preserve required attribution and license notices.
 
+### ClickMate
+
+Migration source:
+
+- repository: YuukiAS/ClickMate;
+- validated branch: fix/hide-dock-icon;
+- validated Mac mini build: 1.3.7 build 17;
+- validated commit: ad73e61570b4a2302a8207246b172fdbc958d038;
+- validated release: v1.3.7-yuukias.4;
+- Local Compute deployment record: macos/clickmate/README.md.
+
+ClickMate is a Mica v1.0 module.
+
+Preserve the currently validated behavior before redesign:
+
+- Finder context-menu tools and menu customization;
+- file creation/templates;
+- copy-path commands;
+- open-with/pinned-app actions;
+- file utilities;
+- archive editing;
+- file tasks and progress/recovery behavior;
+- Finder Cut, including the build-17 login-session event posting that preserves the UU/Karabiner path;
+- optional screenshots and scrolling capture;
+- existing settings import/export semantics where still applicable.
+
+The Finder Sync extension remains an embedded extension target inside Mica because macOS owns that process boundary. When Finder Tools are disabled, the installed extension must expose no ClickMate actions and perform no user-facing Finder behavior.
+
+The existing ClickMate background helper must not be copied mechanically. Because Mica itself is an always-running login-session process, Phase 1D should first fold the helper's global-shortcut, Finder Cut, permission-request and screenshot runtime into the Mica main process. Keep a separate helper only if a concrete lifecycle or entitlement constraint proves it necessary.
+
+ClickMate permissions are feature-gated:
+
+- enabling Finder Tools checks Finder extension + selected-folder setup;
+- enabling Finder Cut checks/requests Accessibility;
+- enabling Screenshots checks/requests Screen Recording;
+- Full Disk Access is offered only when actual Finder diagnostics/use require it.
+
+ClickMate source is MIT licensed. Preserve required attribution and license notices.
+
 ## Technical shape
 
-v1.0 should remain:
+ClickMate makes a real Xcode project and entitlements part of the product architecture. The earlier direct-swiftc preference no longer applies to the unified product.
 
-`one LSUIElement app + one user LaunchAgent + one fixed TCC identity + independent internal modules + one minimal settings window + one logging/install/release path`
+The intended v1.0 shape is:
 
-Ctrl Wheel, Auto Quit and NoBadge share the AppKit / CFRunLoop process but maintain separate state.
+Mica.app main/background process + embedded Finder Sync extension + only the minimum additional helper target proven necessary + one settings surface + one release/install path.
 
-Auto Quit or NoBadge work must not block the Ctrl Wheel event callback. NoBadge recovery/journaling must remain transactional and independent of other module state.
+The main Mica process should own, when technically appropriate:
 
-The app may use a small internal module registry or explicit module list so settings toggles can start/stop modules consistently. Keep this compile-time and simple; do not create a plugin framework or dynamic loading system.
+- module toggles and lifecycle;
+- Ctrl Wheel event tap;
+- Auto Quit observers/state;
+- NoBadge orchestration;
+- ClickMate Finder Cut/global shortcut runtime;
+- ClickMate screenshot runtime;
+- settings and permission UX;
+- shared logging and health state.
+
+The Finder Sync extension remains an embedded extension process. macOS owns its lifecycle, so a toggle cannot turn it into ordinary main-process code.
+
+Modules share the Mica identity but keep state, observers and failure paths separate. Auto Quit/NoBadge/File Tasks must not block Ctrl Wheel event handling. NoBadge recovery remains transactional. A permission failure degrades only the requesting feature.
+
 
 ## Explicitly out of scope
 
@@ -192,7 +268,6 @@ The app may use a small internal module registry or explicit module list so sett
 - AltTab;
 - Sleight;
 - qView / MacPacker / iTerm2 and other unrelated third-party apps;
-- ClickMate;
 - ncmdump and other on-demand CLIs;
 - Edge update governance;
 - local AI / agent services;
@@ -203,7 +278,6 @@ The app may use a small internal module registry or explicit module list so sett
 
 Third-party apps such as Preview, Markdown Preview and IINA may be Auto Quit targets; their source or configuration does not become part of Mica.
 
-ClickMate remains separate because it owns a Finder Extension, a dedicated helper, directory-access permissions and Finder-specific regression/release behavior. Folding it into Mica would materially increase architecture and maintenance cost.
 
 ## Phase 0 — repository split and ownership freeze
 
@@ -221,46 +295,104 @@ Status: **DONE**
 
 The next stage is Phase 1: build the unified Mica candidate from the preserved legacy baseline. License selection remains deferred until before the first public release unless the user chooses it earlier.
 
-## Phase 1 — unified offline candidate
+## Phase 1A — unified shell, settings and permission UX
 
-Goal: create a buildable, testable Mica candidate without changing the Mac mini deployment.
+Goal: establish the real Mica application architecture before feature migration.
 
 Work:
 
-1. use `legacy/ctrl-wheel/` as the frozen Ctrl Wheel behavior and packaging reference;
-2. import a frozen NoBadge migration baseline from validated commit `795f37f02bb6b05f4813bc0e86e3616f3a093ff1`, including the core/tests needed to preserve hide/restore and recovery behavior;
-3. establish the smallest Mica app/run loop;
-3. add a minimal settings window that appears on manual app open but not login-background launch;
-4. implement persistent per-module toggles;
-5. attach Ctrl Wheel as the first internal module with behavior preserved;
-6. implement Auto Quit as the second module;
-7. implement the editable Auto Quit application allowlist;
-9. seed/validate the initial Auto Quit candidates Preview, Markdown Preview and IINA;
-10. integrate NoBadge as the third module while removing standalone-product UI/update/licensing concerns;
-11. keep Auto Quit and NoBadge policy testable without touching real apps or notification databases;
-12. create one `Info.plist`, one LaunchAgent, one install/update/uninstall path and one `verify.sh`;
-13. use `Mica.app` and `org.yuukias.mica.macos`;
-14. run only offline verification.
+1. create the Mica Xcode project;
+2. create the main/background app target using org.yuukias.mica.macos;
+3. add the minimal settings window;
+4. implement the compile-time four-module registry;
+5. implement persisted top-level toggles and setup-required runtime states;
+6. implement user-initiated permission/setup flows;
+7. ensure login launch never opens settings or permission prompts;
+8. create the embedded Finder Sync extension target shell and Mica App Group/entitlement plan;
+9. establish test seams for permissions and module lifecycle;
+10. do not migrate or replace any deployed legacy app yet.
+
+Acceptance:
+
+- all four modules appear with independent toggles;
+- ClickMate can expose feature-level Finder Tools / Finder Cut / Screenshots controls;
+- toggles can represent disabled / active / setup-required / degraded states;
+- no permission prompt occurs on background launch;
+- missing permission affects only the relevant feature;
+- Mica builds without changing current deployments.
+
+## Phase 1B — Ctrl Wheel + Auto Quit
+
+Goal: migrate the small modules first.
+
+Work:
+
+1. migrate Ctrl Wheel from legacy/ctrl-wheel with behavior unchanged;
+2. implement Auto Quit and editable allowlist;
+3. wire both to the unified lifecycle and permission UX;
+4. keep tests independent of real user apps/TCC.
 
 Acceptance:
 
 - original Ctrl Wheel policy tests pass;
-- disabling Ctrl Wheel prevents its event transformation path;
-- Auto Quit tests cover initial zero-window state, arming, multi-window state, minimized windows, delayed cancel, confirmed quit, duplicate zero events, process exit and PID replacement;
-- Auto Quit allowlist tests cover add, remove, persistence and identity by bundle ID;
-- disabling Auto Quit stops monitoring while preserving the configured allowlist;
-- NoBadge migration tests preserve Focus detection, hide/restore decisions, journal/recovery semantics and the current WeChat + Do Not Disturb baseline;
-- disabling NoBadge stops badge changes while preserving configuration and safe recovery;
+- Ctrl Wheel toggle changes behavior immediately;
+- Auto Quit tests cover arming, minimized/multi-window safety, delayed cancel/quit, PID lifecycle and allowlist persistence;
+- current deployed Ctrl Wheel remains untouched.
+
+## Phase 1C — NoBadge migration
+
+Goal: migrate NoBadge core/recovery without standalone-product baggage.
+
+Work:
+
+1. import the validated NoBadge baseline;
+2. preserve Focus decoding, compatibility, hide/restore and journal tests;
+3. integrate NoBadge settings/toggle;
+4. gate Full Disk Access setup behind explicit NoBadge enable/setup;
+5. remove standalone update/licensing/review/login/menu-bar concerns.
+
+Acceptance:
+
+- NoBadge core/recovery tests pass;
+- WeChat + Do Not Disturb baseline is represented;
+- disabling NoBadge restores safely or preserves pending recovery;
 - missing Full Disk Access affects only NoBadge;
-- manual-open versus background-launch behavior is testable;
-- app bundle builds;
-- ad-hoc signature, bundle identifier and plist validation pass;
-- installer/update/uninstaller logic passes offline checks;
-- existing deployed Ctrl Wheel remains untouched.
+- standalone NoBadge remains untouched.
+
+## Phase 1D — ClickMate migration
+
+Goal: migrate validated ClickMate into Mica while reducing redundant app/helper infrastructure.
+
+Work:
+
+1. freeze/import the validated build-17 baseline from commit ad73e61570b4a2302a8207246b172fdbc958d038;
+2. preserve the existing regression suite as migration evidence;
+3. migrate ClickMate core/preferences to Mica-owned identities;
+4. migrate the Finder Sync extension into the Mica Xcode project;
+5. migrate folder authorization/bookmarks/App Group communication;
+6. first attempt to fold ClickMateHelper runtime into the Mica main process;
+7. retain a separate helper only for a documented technical requirement;
+8. preserve Finder Cut build-17 login-session event posting unchanged;
+9. migrate optional screenshot/scrolling-capture features;
+10. migrate ClickMate settings sections under the Mica ClickMate module;
+11. gate Finder Extension, Accessibility, Screen Recording and broader disk access by explicit feature enable/setup;
+12. preserve MIT notices.
+
+Acceptance:
+
+- preserved ClickMate migration tests pass;
+- Finder menus are absent/inert when Finder Tools are disabled;
+- Finder Cut asks for Accessibility only when Finder Cut is enabled;
+- screenshots ask for Screen Recording only when screenshot functionality is enabled;
+- Finder extension setup is requested only when Finder Tools are enabled;
+- directory access is requested only for configured folders;
+- Full Disk Access is not requested merely because ClickMate exists;
+- build-17 Finder Cut behavior remains covered;
+- standalone ClickMate remains untouched.
 
 ## Phase 2 — controlled Mac mini migration
 
-Goal: replace the deployed Ctrl Wheel and standalone NoBadge with one Mica installation, then validate all three modules and settings behavior.
+Goal: replace the deployed Ctrl Wheel, standalone NoBadge and standalone ClickMate only after the complete four-module Mica candidate is verified.
 
 Sequence:
 
@@ -273,9 +405,12 @@ Sequence:
 7. validate module toggles;
 8. validate Auto Quit with Preview, Markdown Preview and IINA;
 9. validate add/remove application behavior;
-10. authorize Full Disk Access when enabling NoBadge;
+10. authorize Full Disk Access only when enabling NoBadge;
 11. validate NoBadge with WeChat + Do Not Disturb, including restoration/recovery;
-12. retire the old Ctrl Wheel and standalone NoBadge only after their Mica replacements pass.
+12. enable ClickMate and complete only the Finder/permission setup required by the ClickMate features actually enabled;
+13. validate ClickMate Finder menu and Finder Cut baseline;
+14. validate screenshot behavior only if the screenshot feature is enabled;
+15. retire each standalone component only after its Mica replacement passes.
 
 Ctrl Wheel real-device checks:
 
@@ -302,6 +437,18 @@ Auto Quit real-device checks:
 - toggling Auto Quit on resumes handling.
 
 NoBadge real-device checks must confirm that Do Not Disturb hides the WeChat Dock badge, Focus off restores the previous state, disabling the module does not strand hidden state, relaunch recovers pending state, unrelated badges remain unchanged, and missing Full Disk Access does not break the other modules.
+
+ClickMate real-device checks must at minimum preserve the current Mac mini validated behavior:
+
+- Finder context-menu configuration;
+- copy-path command;
+- Finder Cut by context menu and keyboard;
+- Windows/UU Ctrl+X → Ctrl+V path;
+- Finder extension setup/status;
+- configured folder access;
+- feature toggles and permission-on-demand behavior.
+
+If screenshot capability remains disabled, Screen Recording is not part of the migration requirement.
 
 Migration failure restores the legacy component that failed. Never intentionally leave old and new implementations handling the same behavior simultaneously.
 
