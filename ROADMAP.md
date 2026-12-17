@@ -523,13 +523,15 @@ Add modules explicitly in source. Do not prebuild a general plugin framework for
 
 ### Backlog — Private local transfers (2026-12-17)
 
-- [ ] Send selected items from Finder and the macOS Share menu. Receive in the background, with a configurable destination, progress and cancellation. Give transfers an independent toggle that stops discovery and reception. Keep the four v1.0 modules and current development phase unchanged.
-- [ ] Coordinate with [Mica for Windows](https://github.com/YuukiAS/Mica-for-Windows/blob/main/TODO.md). Evaluate the [LocalSend protocol](https://github.com/localsend/protocol) for interoperability and [NekoDrop](https://github.com/zheznanohana/nekodrop) as an optional Windows bridge to native sharing. Keep any compatibility trade-offs explicit.
+- [ ] Send selected items from Finder and the macOS Share menu. Receive in the background, with a configurable destination, progress and cancellation. Plan a single Finder send action shared with the transfer module. Keep it independent of ClickMate’s file tools. Disabling transfers removes the send action and stops discovery and reception. Keep the four v1.0 modules and current development phase unchanged.
+- [ ] Coordinate with [Mica for Windows](https://github.com/YuukiAS/Mica-for-Windows/blob/main/TODO.md). Evaluate the [LocalSend protocol](https://github.com/localsend/protocol) for interoperability and [NekoDrop](https://github.com/zheznanohana/nekodrop) as a reference for native sharing on Windows. Verify direct Mica-to-Mica transfers on machines with neither third-party client installed. Keep any compatibility trade-offs explicit.
 - [ ] After initial setup, send directly from Photos, Files or a browser via the system share sheet → Mica → device. Evaluate lightweight Mica for iOS/iPadOS and Android clients. Select the destination inside the iOS Share Extension and support single and multiple Android shares. Return to the source app without opening the main app or reselecting files. Test consecutive shares and large uploads after switching apps. Assess background reception separately.
 - [ ] Default to encrypted LAN-only transfers without cloud accounts or relays. Verify the peer before sending names, previews or content. Allow automatic receipt only for explicitly trusted devices, support revocation and omit sensitive filenames and contents from logs.
 - [ ] With internet access disconnected, test both directions between Mac and Windows, Android, iPhone and iPad. Cover text, links, original photos, video, multiple items, arbitrary file types and desktop folders. Compare names, counts and checksums. Test interrupted transfers, duplicate device names and unpaired peers.
 
 ### Backlog — 配套软件（2026-12-17）
+
+配套软件集中在一个设置页。四个首发模块和后续局域网互传由 Mica 自身提供。独立版 Ctrl Wheel、NoBadge、ClickMate 按既定迁移方案保留至验收通过，配套页省去这三项下载。配套页只列下方指定的工具，所有推荐均为可选项。
 
 - [ ] **五款工具提供下载入口和配置支持。** 未安装时说明用途并链接官方发布页，检测到安装后显示该应用可用的配置项。优先使用原应用提供的设置界面或官方接口，按实际安装版本核对支持范围。具体配置由用户选择。
 
@@ -541,12 +543,12 @@ Add modules explicitly in source. Do not prebuild a general plugin framework for
 | [AltTab](https://alt-tab.app/) | 正反向切换窗口的快捷键和应用排除名单。 |
 | [Sleight](https://github.com/kamenlevi/Sleight/releases) | 触控板手势和对应动作。 |
 
-- [ ] **三款工具仅推荐下载。** 只展示用途和官方下载链接，点击后由用户在官网自行下载。
+- [ ] **三款工具仅推荐下载。** 只展示用途和官方下载链接，点击后由用户在官网自行下载。此处省去安装检测、配置和文件关联。IINA 仍可由用户加入自动退出名单。ClickMate 的 Finder 归档操作独立于 MacPacker。
 
 | 用途 | 官方下载 |
 | --- | --- |
 | 视频播放 | [IINA](https://iina.io/) |
 | 图片浏览 | [qView](https://interversehq.com/qview/download/) |
-| 压缩与解压 | [MacPacker](https://github.com/MacPacker/MacPacker/releases) |
+| 浏览嵌套压缩包、单独提取文件 | [MacPacker](https://github.com/MacPacker/MacPacker/releases) |
 
 参考 Local Compute 的 [软件清单](https://github.com/YuukiAS/Local_Compute_Infrastructure/blob/main/macos/SOFTWARE.md)、[键盘记录](https://github.com/YuukiAS/Local_Compute_Infrastructure/blob/main/macos/karabiner/CURRENT_STATE.md)、[显示记录](https://github.com/YuukiAS/Local_Compute_Infrastructure/blob/main/macos/betterdisplay/README.md)和 [iTerm2 设置](https://github.com/YuukiAS/Local_Compute_Infrastructure/blob/main/macos/iterm/README.md)。
