@@ -262,7 +262,7 @@ Modules share the Mica identity but keep state, observers and failure paths sepa
 
 ## Explicitly out of scope
 
-The exclusions below cover ownership of third-party products and machine policy. The post-v1.0 migration backlog adds optional setup and configuration support for selected tools. Their underlying engines stay with the original applications.
+The exclusions below cover ownership of third-party products and machine policy. The post-v1.0 backlog covers download links and app-specific configuration for selected tools. Their underlying engines stay with the original applications.
 
 - UU Remote / UU session / UUFlow / snug;
 - Karabiner-Elements;
@@ -529,30 +529,24 @@ Add modules explicitly in source. Do not prebuild a general plugin framework for
 - [ ] Default to encrypted LAN-only transfers without cloud accounts or relays. Verify the peer before sending names, previews or content. Allow automatic receipt only for explicitly trusted devices, support revocation and omit sensitive filenames and contents from logs.
 - [ ] With internet access disconnected, test both directions between Mac and Windows, Android, iPhone and iPad. Cover text, links, original photos, video, multiple items, arbitrary file types and desktop folders. Compare names, counts and checksums. Test interrupted transfers, duplicate device names and unpaired peers.
 
-### Backlog — 换机时恢复常用工具与个人设置（2026-12-17）
+### Backlog — 配套软件（2026-12-17）
 
-目标是让用户在新 Mac 上看清还缺什么、能直接恢复什么、哪些操作需要本人完成。Mica 自己实现轻量的设置读写、检查和恢复。复杂功能继续交给原应用，Mica 提供下载入口、安装检测和有针对性的配置支持。此项列在 v1.0 之后，保留原有四个模块的交付范围。
+- [ ] **五款工具提供下载入口和配置支持。** 未安装时说明用途并链接官方发布页，检测到安装后显示该应用可用的配置项。优先使用原应用提供的设置界面或官方接口，按实际安装版本核对支持范围。具体配置由用户选择。
 
-#### 换机流程
-
-- [ ] **旧机导出，新机预览。** 从 Mica 自身设置、选定应用的偏好和少量系统设置中勾选，生成带版本的本地迁移包。区分两台 Mac 通用、仅本机和指定外设三类。显示当前值、建议值和差异，允许逐项跳过。默认排除凭据、授权令牌、聊天与剪贴板内容、运行中的远控状态及设备私钥。个人配置留在本地。
-- [ ] **按需检测。** 按应用标识识别已安装版本。缺失时说明用途并链接官方发布页，安装后可重新检测。已安装时提供打开应用、定位设置、检查配置和恢复选项。区分已安装、后台运行、登录启动、权限待确认和实际功能验证。无法可靠读取的状态显示核对方法。只对用户选中的工具检查，退出设置后结束扫描。
-- [ ] **安全恢复。** 优先使用应用提供的导入导出、命令行或已验证的偏好接口。写入前备份，应用后回读，支持单项撤销。版本不兼容或存在多份配置时保留现状，提供手动步骤。由用户在系统界面重新授权。导入包只当作数据读取，对可执行动作和外部脚本单独提示。
-- [ ] **验证换机。** 覆盖全新安装、已有自定义设置、缺少工具或权限、外设未连接、再次导入和失败回滚。重登后检查启动项与实际功能。用合成配置测试，真实设备差异以本机检查为准。
-
-#### 首批工具
-
-| 工具与官方入口 | Mica 要提供的支持 |
+| 工具与官方入口 | 配置范围 |
 | --- | --- |
-| [Karabiner-Elements](https://karabiner-elements.pqrs.org/) | 识别当前配置、已连接键盘和后台组件。备份与比较 [karabiner.json](https://karabiner-elements.pqrs.org/docs/manual/operation/export/)，用[官方命令行](https://karabiner-elements.pqrs.org/docs/manual/misc/command-line-interface/)核对配置名称和设备。按内置键盘、Mac 布局外接键盘、Windows 布局键盘分别预览，保留个人规则及顺序。标出引用的外部命令、缺失依赖和快捷键冲突。测试输入法、Finder、终端及本机与远控的区别，远控会话切换仍由原工具负责。 |
-| [BetterDisplay](https://github.com/waydabber/BetterDisplay) | 提供[官方设置备份与导入](https://github.com/waydabber/BetterDisplay/wiki/Export-and-import-app-settings)入口。按实际显示器匹配 HiDPI、分辨率、刷新率、DDC/CI 亮度、步长和亮度键。先核实已安装版本可用的接口。分开验证不同型号、同名屏幕和重新接入的外屏，避免把旧屏缩放套到新屏，笔记本无对应外屏时可跳过。 |
-| [iTerm2](https://iterm2.com/downloads.html) | 分别恢复选中即复制、终端程序写入剪贴板的选项，说明权限影响并由用户选择。按配置名称核对仅在备用屏幕报告鼠标的设置。用无敏感内容的 SSH/tmux 复制与断线后滚轮操作验收。 |
-| [AltTab](https://alt-tab.app/) | 检查登录启动、正反向切窗快捷键、应用排除项，联查 Karabiner 是否已经转换同一按键。验证连续切窗、反向切换和松键结束。 |
-| [Sleight](https://github.com/kamenlevi/Sleight/releases) | 检查启动方式，引导核对输入监控、辅助功能和手势绑定。评估手势配置能否可靠导出恢复，缺少稳定接口时提供逐项核对表。 |
+| [Karabiner-Elements](https://karabiner-elements.pqrs.org/) | 通过[官方命令行](https://karabiner-elements.pqrs.org/docs/manual/misc/command-line-interface/)识别当前配置和键盘，提供[原应用配置导入导出说明](https://karabiner-elements.pqrs.org/docs/manual/operation/export/)。区分内置键盘、Mac 布局和 Windows 布局外接键盘，保留现有规则顺序。 |
+| [BetterDisplay](https://github.com/waydabber/BetterDisplay) | 按实际显示器核对 HiDPI、分辨率、刷新率、DDC/CI 亮度、步长和亮度键，提供[原应用设置入口说明](https://github.com/waydabber/BetterDisplay/wiki/Export-and-import-app-settings)。 |
+| [iTerm2](https://iterm2.com/downloads.html) | 选中即复制、允许终端程序写入剪贴板、仅在备用屏幕报告鼠标事件。 |
+| [AltTab](https://alt-tab.app/) | 正反向切换窗口的快捷键和应用排除名单。 |
+| [Sleight](https://github.com/kamenlevi/Sleight/releases) | 触控板手势和对应动作。 |
 
-#### Mica 可以直接做的轻量功能
+- [ ] **三款工具仅推荐下载。** 只展示用途和官方下载链接，点击后由用户在官网自行下载。
 
-- [ ] **登录启动与权限检查。** 识别应用自带登录启动、系统登录项及已知后台助手，提示漏启或重复启动。检查独立版 Ctrl Wheel、NoBadge、ClickMate 与 Mica 对应功能是否重复接管。保留旧工具直至替代功能完成验收。
-- [ ] **常用设置与默认打开方式。** 先支持已选的 Finder、Dock、键盘与输入源偏好、常用文件类型关联。对 [IINA](https://iina.io/)、[qView](https://interversehq.com/qview/download/)、[MacPacker](https://github.com/MacPacker/MacPacker) 提供下载、打开、关联检查及试开样例。按需启动。应用更新偏好只列出用户选定的差异，系统安全策略和浏览器更新治理继续由原有工具维护。
+| 用途 | 官方下载 |
+| --- | --- |
+| 视频播放 | [IINA](https://iina.io/) |
+| 图片浏览 | [qView](https://interversehq.com/qview/download/) |
+| 压缩与解压 | [MacPacker](https://github.com/MacPacker/MacPacker/releases) |
 
-需求依据为 Local Compute 的 [软件清单](https://github.com/YuukiAS/Local_Compute_Infrastructure/blob/main/macos/SOFTWARE.md)、[登录启动](https://github.com/YuukiAS/Local_Compute_Infrastructure/blob/main/macos/startup/README.md)、[键盘记录](https://github.com/YuukiAS/Local_Compute_Infrastructure/blob/main/macos/karabiner/CURRENT_STATE.md)、[显示记录](https://github.com/YuukiAS/Local_Compute_Infrastructure/blob/main/macos/betterdisplay/README.md)和 [iTerm2 设置](https://github.com/YuukiAS/Local_Compute_Infrastructure/blob/main/macos/iterm/README.md)。具体设备、已装版本和部署事实仍由 Local Compute 记录。
+参考 Local Compute 的 [软件清单](https://github.com/YuukiAS/Local_Compute_Infrastructure/blob/main/macos/SOFTWARE.md)、[键盘记录](https://github.com/YuukiAS/Local_Compute_Infrastructure/blob/main/macos/karabiner/CURRENT_STATE.md)、[显示记录](https://github.com/YuukiAS/Local_Compute_Infrastructure/blob/main/macos/betterdisplay/README.md)和 [iTerm2 设置](https://github.com/YuukiAS/Local_Compute_Infrastructure/blob/main/macos/iterm/README.md)。
