@@ -518,3 +518,11 @@ Mica is allowed to grow by adding small first-party modules, but each new module
 - materially reduce deployment, permission or maintenance overhead by living in Mica.
 
 Add modules explicitly in source. Do not prebuild a general plugin framework for hypothetical features.
+
+### Backlog — Private local transfers (2026-12-17)
+
+- [ ] Send selected items from Finder and the macOS Share menu. Receive in the background, with a configurable destination, progress and cancellation. Give transfers an independent toggle that stops discovery and reception. Keep the four v1.0 modules and current development phase unchanged.
+- [ ] Coordinate with [Mica for Windows](https://github.com/YuukiAS/Mica-for-Windows/blob/main/TODO.md). Evaluate the [LocalSend protocol](https://github.com/localsend/protocol) for interoperability and [NekoDrop](https://github.com/zheznanohana/nekodrop) as an optional Windows bridge to native sharing. Keep any compatibility trade-offs explicit.
+- [ ] After initial setup, send directly from Photos, Files or a browser via the system share sheet → Mica → device. Evaluate lightweight Mica for iOS/iPadOS and Android clients. Select the destination inside the iOS Share Extension and support single and multiple Android shares. Return to the source app without opening the main app or reselecting files. Test consecutive shares and large uploads after switching apps. Assess background reception separately.
+- [ ] Default to encrypted LAN-only transfers without cloud accounts or relays. Verify the peer before sending names, previews or content. Allow automatic receipt only for explicitly trusted devices, support revocation and omit sensitive filenames and contents from logs.
+- [ ] With internet access disconnected, test both directions between Mac and Windows, Android, iPhone and iPad. Cover text, links, original photos, video, multiple items, arbitrary file types and desktop folders. Compare names, counts and checksums. Test interrupted transfers, duplicate device names and unpaired peers.
