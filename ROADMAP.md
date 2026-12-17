@@ -262,6 +262,8 @@ Modules share the Mica identity but keep state, observers and failure paths sepa
 
 ## Explicitly out of scope
 
+The exclusions below cover ownership of third-party products and machine policy. The post-v1.0 migration backlog adds optional setup and configuration support for selected tools. Their underlying engines stay with the original applications.
+
 - UU Remote / UU session / UUFlow / snug;
 - Karabiner-Elements;
 - BetterDisplay;
@@ -526,3 +528,5 @@ Add modules explicitly in source. Do not prebuild a general plugin framework for
 - [ ] After initial setup, send directly from Photos, Files or a browser via the system share sheet → Mica → device. Evaluate lightweight Mica for iOS/iPadOS and Android clients. Select the destination inside the iOS Share Extension and support single and multiple Android shares. Return to the source app without opening the main app or reselecting files. Test consecutive shares and large uploads after switching apps. Assess background reception separately.
 - [ ] Default to encrypted LAN-only transfers without cloud accounts or relays. Verify the peer before sending names, previews or content. Allow automatic receipt only for explicitly trusted devices, support revocation and omit sensitive filenames and contents from logs.
 - [ ] With internet access disconnected, test both directions between Mac and Windows, Android, iPhone and iPad. Cover text, links, original photos, video, multiple items, arbitrary file types and desktop folders. Compare names, counts and checksums. Test interrupted transfers, duplicate device names and unpaired peers.
+
+undefined
