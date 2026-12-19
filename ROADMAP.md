@@ -19,7 +19,7 @@ Mica for macOS owns macOS desktop app enhancements and system integration, inclu
 
 ## Desktop app priorities
 
-Gemini and Notion on macOS are primary workflows. Start with [copying a Gemini answer into Notion](TODO.md#gemini-回答复制到-notion), then [changing the colors of an existing Notion equation block](TODO.md#notion-独立公式块改色). Both need independent toggles and desktop acceptance. Use Mica for Web as a reference for formatting and as a fallback. Verify what each client actually exposes before choosing an integration method.
+Gemini and Notion on macOS are primary workflows. Start with [copying a Gemini answer into Notion](TODO.md#gemini-回答复制到-notion), then [changing the colors of an existing Notion equation block](TODO.md#notion-独立公式块改色). Also support [exporting an entire Gemini desktop conversation](TODO.md#gemini-macos-客户端对话导出). Each workflow needs its own toggle and desktop acceptance. Use Mica for Web as a reference for formatting and as a fallback. Verify what each client actually exposes before choosing an integration method.
 
 These priorities have no assigned release yet. The four-module v1.0 scope and the Phase 1A approval requirement still apply. [TODO.md](TODO.md) tracks the desktop work and additional migration checks. This roadmap retains the release sequence, local transfers and companion software lists.
 
@@ -498,7 +498,7 @@ ClickMate real-device checks must at minimum preserve the current Mac mini valid
 - Finder Cut by context menu and keyboard;
 - Windows/UU Ctrl+X → Ctrl+V path;
 - Finder extension setup/status;
-- configured folder access;
+- [batch folder setup and coverage](TODO.md#finder-新建文件与拷贝路径的目录覆盖) for file creation and copying paths beyond Downloads, including nested and external work folders;
 - feature toggles and permission-on-demand behavior.
 
 If screenshot capability remains disabled, Screen Recording is not part of the migration requirement.
@@ -536,7 +536,7 @@ Add modules explicitly in source. Do not prebuild a general plugin framework for
 ### Backlog — Private local transfers (2026-12-17)
 
 - [ ] Send selected items from Finder and the macOS Share menu. Receive in the background, with a configurable destination, progress and cancellation. Plan a single Finder send action shared with the transfer module. Keep it independent of ClickMate’s file tools. Disabling transfers removes the send action and stops discovery and reception. Keep the four v1.0 modules and current development phase unchanged.
-- [ ] Coordinate with [Mica for Windows](https://github.com/YuukiAS/Mica-for-Windows/blob/main/TODO.md). Evaluate the [LocalSend protocol](https://github.com/localsend/protocol) for interoperability and [NekoDrop](https://github.com/zheznanohana/nekodrop) as a reference for native sharing on Windows. Verify direct Mica-to-Mica transfers on machines with neither third-party client installed. Keep any compatibility trade-offs explicit.
+- [ ] Coordinate with [Mica for Windows](https://github.com/YuukiAS/Mica-for-Windows/blob/main/TODO.md). Support LAN file transfers with LocalSend interoperability as a goal. Test both directions with an official LocalSend client against the [LocalSend protocol](https://github.com/localsend/protocol) and record versions, supported item types and limitations separately. Transfers start with an explicit send action. Cross-device clipboard integration is out of scope. Use [NekoDrop](https://github.com/zheznanohana/nekodrop) as a reference for native sharing on Windows. Verify direct Mica-to-Mica transfers on machines with neither third-party client installed. Keep any compatibility trade-offs explicit.
 - [ ] After initial setup, send directly from Photos, Files or a browser via the system share sheet → Mica → device. Evaluate lightweight Mica for iOS/iPadOS and Android clients. Select the destination inside the iOS Share Extension and support single and multiple Android shares. Return to the source app without opening the main app or reselecting files. Test consecutive shares and large uploads after switching apps. Assess background reception separately.
 - [ ] Default to encrypted LAN-only transfers without cloud accounts or relays. Verify the peer before sending names, previews or content. Allow automatic receipt only for explicitly trusted devices, support revocation and omit sensitive filenames and contents from logs.
 - [ ] With internet access disconnected, test both directions between Mac and Windows, Android, iPhone and iPad. Cover text, links, original photos, video, multiple items, arbitrary file types and desktop folders. Compare names, counts and checksums. Test interrupted transfers, duplicate device names and unpaired peers.
