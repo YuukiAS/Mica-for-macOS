@@ -176,7 +176,10 @@ final class SharedChannel: FinderChannel {
     }
 
     func watch(_ notify: @escaping Callback) throws -> Cancel {
-        try FileChangeWatch.observe(directory, notify)
+        // Finder may launch the receiver before the app has ever published.
+        // Watch the empty group instead of assuming settings already exist.
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        return try FileChangeWatch.observe(directory, notify)
     }
 }
 
@@ -223,8 +226,16 @@ public final class FinderReceiver {
     public func start() throws {
         if cancel == nil {
             cancel = try channel.watch { [weak self] in
-                do { try self?.reload() }
-                catch { self?.failure = error as? BackendError ?? .unavailable }
+                do {
+                    guard let self else { return }
+                    // Commands and acknowledgements share this directory. Do
+                    // not churn security scopes for unrelated file changes.
+                    if try self.channel.latest() != self.snapshot { try self.reload() }
+                }
+                catch {
+                    self?.clear()
+                    self?.failure = error as? BackendError ?? .unavailable
+                }
             }
         }
         try reload()
@@ -250,6 +261,9 @@ public final class FinderReceiver {
             guard let update = try channel.latest() else { clear(); return }
             guard update.version == 1 else { throw BackendError.incompatible }
             guard update.sequence >= newest else { throw BackendError.staleCommand }
+            if let snapshot, snapshot.sequence == update.sequence, snapshot != update {
+                throw BackendError.staleCommand
+            }
             newest = update.sequence
             clear()
             snapshot = update

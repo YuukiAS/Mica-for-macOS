@@ -106,6 +106,30 @@ private final class Rig {
 
 @MainActor
 final class FinderTests: XCTestCase {
+    func testReceiverStartsBeforeFirstHostPublication() async throws {
+        let r = Rig()
+        let dir = try r.folder("Desktop")
+        let context = FinderContext(directory: dir, selection: [], blank: true)
+        try r.receiver.start()
+        XCTAssertTrue(r.receiver.menu(context).isEmpty)
+        XCTAssertEqual(r.receiver.sequence, 0)
+        let received = expectation(description: "first publication")
+        let observer = FinderReceiver(channel: r.link, folders: r.folders) { directories in
+            if directories.contains(dir) { received.fulfill() }
+        }
+        try observer.start()
+        r.setup.grants = [.folderAccess, .finderExtension]
+        try await r.app.send(.start)
+        try await r.app.send(.change(.feature(.finderTools, true)))
+        try await r.app.send(.change(.module(.clickMate, true)))
+        try await r.app.selectFolders([dir])
+        let result = await XCTWaiter.fulfillment(of: [received], timeout: 2)
+        XCTAssertEqual(result, .completed)
+        XCTAssertTrue(observer.menu(context).contains { $0.token == "template:txt" })
+        observer.stop()
+        try await r.finish()
+    }
+
     func testBatchGrantsRealCreationReadOnlyAndSymlinks() async throws {
         let r = Rig()
         let desk = try r.folder("Desktop"), docs = try r.folder("Documents"), downloads = try r.folder("Downloads")
