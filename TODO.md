@@ -28,7 +28,7 @@
 ## 两项功能共同验收
 
 - [ ] **开关和隐私。** 两项默认关闭，分别保存选择。启用时只检查当前动作实际需要的权限，登录时静默。关闭后取消待执行动作，停用对应监听和快捷键。验证单开、同时开启、拒绝或撤销权限，其他模块照常运行。剪贴板内容仅在本地按次处理，不保存历史，不记录回答、公式、笔记、网址或原始输入。
-- [ ] **Web 与 Mac 分工。** [Mica for Web](https://github.com/YuukiAS/Mica-for-Web/blob/main/TODO.md) 负责网页按钮、页面提取和网页编辑器。Mac 负责客户端入口、剪贴板和桌面编辑。参考 [复制规则](https://github.com/YuukiAS/Mica-for-Web/tree/main/extension/src/copy-export)及[公式颜色处理](https://github.com/YuukiAS/Mica-for-Web/blob/main/extension/src/web/equation.ts)，两边共用脱敏输入和预期结果。网页来源已由扩展整理时避免二次转换。网页端用作对照和回退，桌面端日常操作可独立完成。
+- [ ] **[平台分工](ROADMAP.md#platform-ownership)。** [Mica for Web](https://github.com/YuukiAS/Mica-for-Web/blob/main/TODO.md) 负责浏览器网页的内容提取、复制输出和网页编辑器。macOS 与 Windows 的独立客户端、系统剪贴板处理及桌面编辑分别归本项目和 [Mica for Windows](https://github.com/YuukiAS/Mica-for-Windows)。参考 [复制规则](https://github.com/YuukiAS/Mica-for-Web/tree/main/extension/src/copy-export)及[公式颜色处理](https://github.com/YuukiAS/Mica-for-Web/blob/main/extension/src/web/equation.ts)，各端共用脱敏输入和预期结果。网页来源已由扩展整理时避免二次转换。网页端用作对照和回退，桌面端日常操作可独立完成。
 - [ ] **保留可重复的验收记录。** 每条记录注明 macOS 和应用版本、样例编号、实际入口、输入与输出格式、预期、实测和限制。先做合成样例回归，再用专用测试页实测。分别记录 Gemini App → Notion App、ChatGPT App → Notion App、网页复制 → Notion App、Notion App 已有公式改色。网页或模拟测试通过时，客户端仍单独标记实测状态。
 
 ## 四个首发模块的补充验收

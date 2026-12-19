@@ -13,6 +13,10 @@ v1.0 starts with four modules:
 
 The product is intentionally extensible at the feature level: future small macOS quality-of-life modules may be added when a real need appears. Each module must have its own user-facing enable/disable toggle. This is not a plugin framework and does not imply dynamic module loading.
 
+## Platform ownership
+
+Mica for macOS owns macOS desktop app enhancements and system integration, including standalone clients built with web technologies. [Mica for Web](https://github.com/YuukiAS/Mica-for-Web) covers browser pages and extension output only. [Mica for Windows](https://github.com/YuukiAS/Mica-for-Windows) owns Windows desktop apps and system integration. For cross-platform workflows, assign each change to the project that controls that step. Share test cases and verify each surface independently. Add new features to the backlog only after user approval.
+
 ## Desktop app priorities
 
 Gemini and Notion on macOS are primary workflows. Start with [copying a Gemini answer into Notion](TODO.md#gemini-回答复制到-notion), then [changing the colors of an existing Notion equation block](TODO.md#notion-独立公式块改色). Both need independent toggles and desktop acceptance. Use Mica for Web as a reference for formatting and as a fallback. Verify what each client actually exposes before choosing an integration method.
