@@ -53,3 +53,22 @@ final class MacSetup: SystemSetup {
         guard let url = URL(string: address), NSWorkspace.shared.open(url) else { throw BackendError.unavailable }
     }
 }
+
+@MainActor
+protocol VolumeEvents {
+    func observeVolumes(_ action: @escaping Callback) -> Cancel
+}
+
+extension MacSetup: VolumeEvents {
+    func observeVolumes(_ action: @escaping Callback) -> Cancel {
+        let center = NSWorkspace.shared.notificationCenter
+        let names = [NSWorkspace.didMountNotification, NSWorkspace.didUnmountNotification,
+                     NSWorkspace.didRenameVolumeNotification]
+        let tokens = names.map { name in
+            center.addObserver(forName: name, object: nil, queue: .main) { _ in
+                MainActor.assumeIsolated { action() }
+            }
+        }
+        return { for token in tokens { center.removeObserver(token) } }
+    }
+}

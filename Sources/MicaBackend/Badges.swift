@@ -53,14 +53,7 @@ struct DiskFocus: FocusSource {
     }
 
     func observe(_ callback: @escaping Callback) throws -> Cancel {
-        let fd = open(directory.path, O_EVTONLY | O_CLOEXEC)
-        guard fd >= 0 else { throw BackendError.setup(.fullDiskAccess) }
-        let source = DispatchSource.makeFileSystemObjectSource(fileDescriptor: fd,
-            eventMask: [.write, .rename, .delete, .revoke], queue: .main)
-        source.setEventHandler { MainActor.assumeIsolated { callback() } }
-        source.setCancelHandler { close(fd) }
-        source.resume()
-        return { source.cancel() }
+        try FileChangeWatch.observe(directory, callback)
     }
 }
 
@@ -73,6 +66,7 @@ final class BadgeCoordinator: BadgeService {
     private var configuration: NoBadgeConfiguration?
     private var revision = UUID()
     private var change: Task<Void, Never>?
+    private var requested = UUID()
     private(set) var status = BadgeStatus()
 
     init(platform: BadgePlatform, store: any NotificationStore, journal: any JournalPersistence,
@@ -112,17 +106,28 @@ final class BadgeCoordinator: BadgeService {
         configuration = preferences.noBadge
         watcher = try focus.observe { [weak self] in
             guard let self, self.revision == token else { return }
-            self.change?.cancel()
+            self.requested = UUID()
+            // Invalidate a pending cooldown, but never cancel a write between
+            // the journal and verification. The loop consumes only the latest intent.
+            Task { await self.engine.invalidatePendingSuppression() }
+            guard self.change == nil else { return }
             self.change = Task {
-                await self.engine.invalidatePendingSuppression()
-                do {
-                    try await Task.sleep(for: .milliseconds(100))
-                    guard self.revision == token else { return }
-                    try await self.refresh()
-                    if !Task.isCancelled && self.revision == token { report(.recovered) }
-                } catch {
-                    guard self.revision == token, !Task.isCancelled else { return }
-                    report(.failed(error as? BackendError ?? .recoveryPending))
+                defer { self.change = nil }
+                while self.revision == token {
+                    let request = self.requested
+                    do {
+                        try await Task.sleep(for: .milliseconds(100))
+                        guard self.revision == token else { return }
+                        if self.requested != request { continue }
+                        try await self.refresh()
+                        guard self.revision == token else { return }
+                        if self.requested != request { continue }
+                        report(.recovered)
+                    } catch {
+                        guard self.revision == token else { return }
+                        report(.failed(error as? BackendError ?? .recoveryPending))
+                    }
+                    return
                 }
             }
         }
@@ -157,7 +162,6 @@ final class BadgeCoordinator: BadgeService {
         watcher?()
         watcher = nil
         configuration = nil
-        change?.cancel()
         await engine.invalidatePendingSuppression()
         await change?.value
         change = nil

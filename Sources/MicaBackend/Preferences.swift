@@ -9,8 +9,8 @@ public enum BackendError: Error, Equatable, Sendable {
     case clipboard, selection, timeout, capture, cancelled, fileOperation
 }
 
-// The backend has one writer. Compare the last accepted snapshot under the same
-// lock as the atomic rename to reject edits from a second window/instance.
+// All app windows share the main-actor writer. Check the last accepted
+// snapshot before the atomic rename, including edits outside the running app.
 @MainActor
 final class PreferenceWriter {
     let store: any MicaPreferencesStore

@@ -148,6 +148,33 @@ final class BackendTests: XCTestCase {
         XCTAssertEqual(app.state.lastError, .staleOperation)
     }
 
+    func testRegistrationDoesNotOutliveGenerationAndRetryCannotRetarget() async throws {
+        let setup = FakeSetup(), store = FaultStore(), tap = Probe()
+        let app = makeBackend(store, setup, wheel: tap)
+        setup.grants = [.accessibility]
+        try await app.send(.start)
+        try await app.send(.change(.module(.ctrlWheel, true)))
+        let stale = try XCTUnwrap(tap.late)
+        try await app.send(.change(.module(.ctrlWheel, false)))
+        try await app.send(.change(.module(.ctrlWheel, true)))
+        stale(.failed(.unavailable))
+        await Task.yield()
+        try await app.send(.change(.module(.ctrlWheel, true)))
+        XCTAssertEqual(tap.starts, 2)
+        XCTAssertEqual(tap.stops, 1)
+        store.reject = true
+        do { try await app.send(.change(.module(.ctrlWheel, false))); XCTFail() } catch {}
+        let failed = try XCTUnwrap(app.state.retryID)
+        store.reject = false
+        try await app.send(.change(.module(.autoQuit, true)))
+        do { try await app.send(.retry(failed)); XCTFail() } catch {}
+        XCTAssertTrue(app.state.preferences.modules.ctrlWheel)
+        XCTAssertTrue(app.state.running.contains(.module(.autoQuit)))
+        try await app.send(.shutdown)
+        XCTAssertNil(app.state.undoID)
+        XCTAssertTrue(app.state.running.isEmpty)
+    }
+
     func testLoginAndConflicts() async throws {
         let setup = FakeSetup()
         setup.rejectLogin = true

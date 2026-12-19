@@ -1,0 +1,184 @@
+import AppKit
+import Carbon.HIToolbox
+import ImageIO
+import MicaCore
+import ScreenCaptureKit
+import UniformTypeIdentifiers
+
+public struct CaptureArea: Sendable, Equatable {
+    public let display: UInt32
+    public let rect: CGRect
+    public init(display: UInt32, rect: CGRect) {
+        self.display = display
+        self.rect = rect
+    }
+}
+
+public enum CaptureAction: Sendable {
+    case single(CaptureArea), begin(CaptureArea), append, finish, cancel
+}
+
+public enum CaptureState: Equatable, Sendable {
+    case idle, selectArea(UUID), working, scrolling(frames: Int, height: Int), saved(URL?)
+}
+
+@MainActor
+protocol CaptureIO {
+    func register(_ shortcut: ClickMateKeyboardShortcut, invoke: @escaping Callback) throws -> Cancel
+    func frame(_ area: CaptureArea) async throws -> CGImage
+    func output(_ image: CGImage, settings: ClickMateScreenshotSettings) throws -> URL?
+}
+
+@MainActor
+final class CaptureService: FeatureService {
+    let io: any CaptureIO
+    private var cancel: Cancel?
+    private var settings: ClickMateScreenshotSettings?
+    private var session = UUID()
+    private var area: CaptureArea?
+    private var stitcher: LongScreenshotStitcher?
+    private var busy = false
+    var status = CaptureState.idle
+    var update: ((CaptureState) -> Void)?
+
+    init(_ io: any CaptureIO) { self.io = io }
+
+    func start(_ preferences: MicaPreferences, report: @escaping @MainActor @Sendable (ServiceEvent) -> Void) async throws {
+        let generation = UUID()
+        session = generation
+        cancel = try io.register(preferences.clickMate.screenshotShortcut) { [weak self] in
+            guard let self, self.session == generation, !self.busy, self.area == nil else { return }
+            self.emit(.selectArea(UUID()))
+        }
+        settings = preferences.clickMate.screenshotSettings
+    }
+
+    private func emit(_ state: CaptureState) {
+        status = state
+        update?(state)
+    }
+
+    func stop() async throws {
+        session = UUID()
+        cancel?()
+        cancel = nil
+        settings = nil
+        reset()
+    }
+
+    private var operation = UUID()
+    private func reset() {
+        operation = UUID()
+        stitcher = nil
+        area = nil
+        busy = false
+        emit(.idle)
+    }
+
+    func run(_ action: CaptureAction) async throws -> CaptureState {
+        guard let settings else { throw BackendError.notStarted }
+        if case .cancel = action { reset(); return status }
+        guard !busy else { throw BackendError.staleOperation }
+        let guardID = operation
+        let previous = status
+        busy = true
+        emit(.working)
+        defer {
+            if operation == guardID {
+                busy = false
+                if status == .working { emit(previous) }
+            }
+        }
+        func validate() throws {
+            guard operation == guardID, !Task.isCancelled else { throw BackendError.cancelled }
+        }
+        switch action {
+        case .cancel: break
+        case .single(let selection):
+            guard area == nil else { throw BackendError.staleOperation }
+            let image = try await io.frame(selection)
+            try validate()
+            emit(.saved(try io.output(image, settings: settings)))
+        case .begin(let selection):
+            guard area == nil else { throw BackendError.staleOperation }
+            let image = try await io.frame(selection)
+            try validate()
+            let new = try await Task.detached(priority: .utility) { try LongScreenshotStitcher(firstFrame: image) }.value
+            try validate()
+            area = selection
+            stitcher = new
+            emit(.scrolling(frames: new.frameCount, height: new.pixelHeight))
+        case .append:
+            guard let area, let stitcher else { throw BackendError.staleOperation }
+            let image = try await io.frame(area)
+            try validate()
+            let result = try await Task.detached(priority: .utility) { try stitcher.append(image) }.value
+            try validate()
+            guard result != .noOverlap else { throw BackendError.capture }
+            emit(.scrolling(frames: stitcher.frameCount, height: stitcher.pixelHeight))
+        case .finish:
+            guard let stitcher else { throw BackendError.staleOperation }
+            let image = try await Task.detached(priority: .utility) { try stitcher.makeImage() }.value
+            try validate()
+            let url = try io.output(image, settings: settings)
+            self.stitcher = nil
+            self.area = nil
+            emit(.saved(url))
+        }
+        return status
+    }
+}
+
+struct MacCapture: CaptureIO {
+    func register(_ shortcut: ClickMateKeyboardShortcut, invoke: @escaping Callback) throws -> Cancel {
+        let registrar = GlobalHotKeyRegistrar()
+        var flags: UInt32 = 0
+        if shortcut.modifiers.contains(.command) { flags |= UInt32(cmdKey) }
+        if shortcut.modifiers.contains(.option) { flags |= UInt32(optionKey) }
+        if shortcut.modifiers.contains(.shift) { flags |= UInt32(shiftKey) }
+        if shortcut.modifiers.contains(.control) { flags |= UInt32(controlKey) }
+        guard registrar.register(keyCode: UInt32(shortcut.keyCode), modifiers: flags, handler: invoke) else {
+            registrar.invalidate()
+            throw BackendError.shortcutConflict
+        }
+        return { registrar.invalidate() }
+    }
+
+    func frame(_ area: CaptureArea) async throws -> CGImage {
+        guard CGPreflightScreenCaptureAccess() else { throw BackendError.setup(.screenRecording) }
+        let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+        guard let display = content.displays.first(where: { $0.displayID == area.display }),
+              !area.rect.isEmpty, CGRect(origin: .zero, size: display.frame.size).contains(area.rect) else {
+            throw BackendError.selection
+        }
+        let filter = SCContentFilter(display: display, excludingWindows: [])
+        let config = SCStreamConfiguration()
+        config.sourceRect = area.rect
+        config.width = Int(area.rect.width * CGFloat(filter.pointPixelScale))
+        config.height = Int(area.rect.height * CGFloat(filter.pointPixelScale))
+        config.showsCursor = false
+        return try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+    }
+
+    func output(_ image: CGImage, settings: ClickMateScreenshotSettings) throws -> URL? {
+        guard CGPreflightScreenCaptureAccess() else { throw BackendError.setup(.screenRecording) }
+        let data = NSMutableData()
+        guard let encoder = CGImageDestinationCreateWithData(data, UTType.png.identifier as CFString, 1, nil)
+        else { throw BackendError.capture }
+        CGImageDestinationAddImage(encoder, image, nil)
+        guard CGImageDestinationFinalize(encoder) else { throw BackendError.capture }
+        var saved: URL?
+        if settings.savesToDesktop {
+            let desktop = try FileManager.default.url(for: .desktopDirectory, in: .userDomainMask, appropriateFor: nil, create: false)
+            let file = desktop.appendingPathComponent("Mica-\(UUID().uuidString).png")
+            try (data as Data).write(to: file, options: .withoutOverwriting)
+            saved = file
+        }
+        if settings.copiesToClipboard {
+            let board = NSPasteboard.general
+            board.clearContents()
+            guard board.setData(data as Data, forType: .png) else { throw BackendError.clipboard }
+        }
+        return saved
+    }
+}

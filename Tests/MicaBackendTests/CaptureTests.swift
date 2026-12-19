@@ -1,0 +1,78 @@
+import CoreGraphics
+import Foundation
+import MicaCore
+import XCTest
+@testable import MicaBackend
+
+@MainActor
+private final class Pixels: CaptureIO {
+    var hotkey: Callback?
+    var outputs: [Int] = []
+    var shift = 0
+    var fail = false
+
+    func register(_ shortcut: ClickMateKeyboardShortcut, invoke: @escaping Callback) throws -> Cancel {
+        hotkey = invoke
+        return { self.hotkey = nil }
+    }
+
+    func frame(_ area: CaptureArea) async throws -> CGImage {
+        if fail { throw BackendError.capture }
+        // Synthetic scanlines. No screen, pasteboard or desktop access.
+        let width = 96, height = 160
+        var data: [UInt8] = []
+        for y in shift..<(shift + height) {
+            for x in 0..<width {
+                let value = UInt8(truncatingIfNeeded: y * 113 + x * y * 17 + y * y * 11)
+                data += [value, value, value, 255]
+            }
+        }
+        let provider = try XCTUnwrap(CGDataProvider(data: Data(data) as CFData))
+        return try XCTUnwrap(CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32,
+            bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
+            provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent))
+    }
+
+    func output(_ image: CGImage, settings: ClickMateScreenshotSettings) throws -> URL? {
+        outputs.append(image.height)
+        return nil
+    }
+}
+
+@MainActor
+final class CaptureTests: XCTestCase {
+    func testIndependentRecordingGateStitchAndCancel() async throws {
+        let io = Pixels(), setup = FakeSetup()
+        let capture = CaptureService(io)
+        let app = makeBackend(FaultStore(), setup, shots: capture)
+        try await app.send(.start)
+        try await app.send(.change(.feature(.screenshots, true)))
+        try await app.send(.change(.module(.clickMate, true)))
+        XCTAssertNil(io.hotkey)
+        setup.grants = [.screenRecording]
+        try await app.send(.recheck)
+        let old = try XCTUnwrap(io.hotkey)
+        old()
+        guard case .selectArea = app.state.capture else { return XCTFail() }
+        let area = CaptureArea(display: 1, rect: .init(x: 0, y: 0, width: 96, height: 160))
+        try await app.capture(.single(area))
+        try await app.capture(.begin(area))
+        try await app.capture(.append)
+        XCTAssertEqual(app.state.capture, .scrolling(frames: 1, height: 160))
+        io.shift = 48
+        try await app.capture(.append)
+        try await app.capture(.finish)
+        XCTAssertEqual(io.outputs, [160, 208])
+        try await app.capture(.begin(area))
+        try await app.capture(.cancel)
+        io.fail = true
+        do { try await app.capture(.single(area)); XCTFail() } catch {}
+        setup.grants = []
+        do { try await app.capture(.single(area)); XCTFail() } catch {}
+        old()
+        XCTAssertEqual(app.state.capture, .idle)
+        XCTAssertNil(io.hotkey)
+        XCTAssertEqual(io.outputs.count, 2)
+    }
+}

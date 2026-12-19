@@ -23,6 +23,9 @@ public struct BackendState: Sendable {
     public internal(set) var running: Set<MicaFeatureID> = []
     public internal(set) var missing: [MicaFeatureID: Set<MicaSetupRequirement>] = [:]
     public internal(set) var failures: [MicaFeatureID: BackendError] = [:]
+    public internal(set) var capture = CaptureState.idle
+    public internal(set) var finderCoverage: FinderCoverage?
+    public internal(set) var file: FileUpdate?
     public internal(set) var badgeStatus = BadgeStatus()
     public internal(set) var recoveryPending = false
     public internal(set) var lastError: BackendError?
@@ -55,7 +58,7 @@ public protocol SystemSetup: AnyObject {
 }
 
 public enum ServiceEvent: Sendable {
-    case failed(BackendError), refresh, recovered
+    case failed(BackendError), notice(BackendError), refresh, recovered
 }
 
 @MainActor
@@ -89,12 +92,14 @@ public final class MicaBackend {
     private let writer: PreferenceWriter
     let setup: any SystemSetup
     private let badges: any BadgeService
-    private let services: [MicaFeatureID: any FeatureService]
+    let services: [MicaFeatureID: any FeatureService]
     private var streams: [UUID: AsyncStream<BackendState>.Continuation] = [:]
     private var generations: [MicaFeatureID: UUID] = [:]
     private var applied: [MicaFeatureID: MicaPreferences] = [:]
     private var undo: MicaPreferences?
     private var retry: BackendAction?
+    private var stopVolumes: Cancel?
+    private var volumeSession = UUID()
     private var busy = false
     private var waiting: [CheckedContinuation<Void, Never>] = []
 
@@ -108,6 +113,21 @@ public final class MicaBackend {
         services = [.module(.ctrlWheel): wheel, .module(.autoQuit): autoQuit,
                     .module(.noBadge): badges, .clickMate(.finderTools): finder,
                     .clickMate(.finderCut): cut, .clickMate(.screenshots): screenshots]
+    }
+
+    private func connectOutputs() {
+        (services[.clickMate(.finderTools)] as? FinderHost)?.coverageChanged = { [weak self] coverage in
+            self?.state.finderCoverage = coverage
+            self?.publish()
+        }
+        (services[.clickMate(.finderTools)] as? FinderHost)?.update = { [weak self] result in
+            self?.state.file = result
+            self?.publish()
+        }
+        (services[.clickMate(.screenshots)] as? CaptureService)?.update = { [weak self] result in
+            self?.state.capture = result
+            self?.publish()
+        }
     }
 
     public func updates() -> AsyncStream<BackendState> {
@@ -169,10 +189,14 @@ public final class MicaBackend {
         case .start:
             if !state.started {
                 state.preferences = try writer.read()
+                connectOutputs()
                 state.started = true
             }
         case .shutdown:
             state.started = false
+            watchVolumes(false)
+            state.undoID = nil
+            undo = nil
             for key in Array(applied.keys) { await stop(key) }
             await pending()
             return
@@ -218,6 +242,10 @@ public final class MicaBackend {
             state.login = setup.login
         }
         await reconcile()
+        if case .recheck = action, state.running.contains(.clickMate(.finderTools)),
+           let host = services[.clickMate(.finderTools)] as? FinderHost {
+            try host.publish(state.preferences.clickMate)
+        }
     }
 
     private func apply(_ edit: Change, to value: inout MicaPreferences) throws {
@@ -243,6 +271,10 @@ public final class MicaBackend {
             guard settings.copiesToClipboard || settings.savesToDesktop else { throw BackendError.invalidConfiguration }
             value.clickMate.screenshotSettings = settings
         case let .finder(settings, revision):
+            guard Set(settings.folders.map(\.id)).count == settings.folders.count,
+                  Set(settings.templates.map(\.id)).count == settings.templates.count,
+                  settings.fileTemplates.allSatisfy({ !$0.id.isEmpty && $0.validationError == nil })
+            else { throw BackendError.invalidConfiguration }
             guard revision == value.revision else { throw BackendError.staleOperation }
             value.clickMate.finder = settings
         }
@@ -251,6 +283,10 @@ public final class MicaBackend {
     private func stop(_ key: MicaFeatureID) async {
         generations[key] = nil
         state.running.remove(key)
+        if key == .clickMate(.finderTools) {
+            state.file = nil
+            state.finderCoverage = nil
+        }
         guard applied.removeValue(forKey: key) != nil else { return }
         do { try await services[key]?.stop() }
         catch { state.failures[key] = error as? BackendError ?? .unavailable }
@@ -279,9 +315,36 @@ public final class MicaBackend {
         }
     }
 
+    private func watchVolumes(_ on: Bool) {
+        guard on else {
+            volumeSession = UUID()
+            stopVolumes?()
+            stopVolumes = nil
+            return
+        }
+        guard stopVolumes == nil, let observer = setup as? any VolumeEvents else { return }
+        let session = volumeSession
+        stopVolumes = observer.observeVolumes { [weak self] in
+            Task { @MainActor in
+                guard let self else { return }
+                await self.acquire()
+                defer { self.release() }
+                guard self.volumeSession == session, self.state.started else { return }
+                await self.reconcile()
+                if self.state.running.contains(.clickMate(.finderTools)),
+                   let host = self.services[.clickMate(.finderTools)] as? FinderHost {
+                    do { try host.publish(self.state.preferences.clickMate) }
+                    catch { self.state.failures[.clickMate(.finderTools)] = .unavailable }
+                }
+                self.publish()
+            }
+        }
+    }
+
     private func reconcile() async {
         let prefs = state.preferences
         let click = prefs.clickMate
+        watchVolumes(prefs.modules.clickMate && click.features.finderTools)
         var context = MicaRuntimeContext()
         state.missing = [:]
         state.failures = [:]
@@ -325,6 +388,18 @@ public final class MicaBackend {
                 await stop(key)
             }
         }
+        if let host = services[.clickMate(.finderTools)] as? FinderHost {
+            do {
+                if !state.running.contains(.clickMate(.finderTools)) {
+                    try host.publish(nil)
+                } else {
+                    try host.syncCut(click)
+                }
+            } catch {
+                await stop(.clickMate(.finderTools))
+                state.failures[.clickMate(.finderTools)] = .unavailable
+            }
+        }
         await pending()
     }
 
@@ -336,6 +411,7 @@ public final class MicaBackend {
         case let .failed(error):
             await stop(key)
             state.failures[key] = error
+        case .notice(let error): state.lastError = error
         case .refresh: await reconcile()
         case .recovered: state.failures[key] = nil
         }
