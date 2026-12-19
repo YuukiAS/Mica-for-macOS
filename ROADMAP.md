@@ -324,7 +324,7 @@ Completed without Xcode or real system integration:
 - `docs/CORE_CONTRACT.md` for later UI/platform adapters;
 - `scripts/verify-core.sh` offline verification entry point.
 
-Explicitly deferred until the user approves the UI/Xcode phase:
+Deferred at the end of Phase 1A0 (see the backend update below):
 
 - Xcode project;
 - `Mica.app` target;
@@ -337,6 +337,10 @@ Explicitly deferred until the user approves the UI/Xcode phase:
 - real-device regression.
 
 Phase 1B, 1C and 1D are not complete. Only their command-line-testable core prerequisites and frozen migration baselines were completed here.
+
+## Backend integration before the app shell
+
+[Current task and acceptance criteria](docs/BACKEND.md) cover the SwiftPM backend portions of 1A–1D. Implement and compile platform adapters separately from MicaCore. Exercise them through isolated tests. Signed targets, UI, real permissions, deployment and live regression remain deferred. Track backend completion separately from those milestones.
 
 ## Phase 1A — unified shell, settings and permission UX (DEFERRED)
 
@@ -368,7 +372,7 @@ Acceptance:
 
 ## Phase 1B — Ctrl Wheel + Auto Quit
 
-Status: **NOT COMPLETE — core policies are ready; app/platform integration is deferred**
+Status: **NOT COMPLETE — core policies are ready; live app integration is deferred**
 
 Goal: migrate the small modules first.
 
@@ -388,7 +392,7 @@ Acceptance:
 
 ## Phase 1C — NoBadge migration
 
-Status: **NOT COMPLETE — frozen core/config contract is ready; platform integration is deferred**
+Status: **NOT COMPLETE — frozen core/config contract is ready; live integration is deferred**
 
 Goal: migrate NoBadge core/recovery without standalone-product baggage.
 

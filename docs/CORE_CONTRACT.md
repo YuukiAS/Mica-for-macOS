@@ -87,11 +87,11 @@ NoBadge platform work must preserve the frozen core's recovery behavior and must
 
 The frozen `legacy/clickmate-core` package preserves shortcut validation, duplicate-conflict handling, Finder Cut session state, generated-event marker, session event tap, Command modifiers, 350 ms copy wait, pasteboard invalidation, selection matching, and pure command/path/template helpers.
 
-The later Xcode integration owns the Finder Sync target, folder bookmarks/App Group transport, Accessibility event adapter, Screen Recording capture adapter, real Finder operations, and any helper process proven necessary.
+The [backend phase](BACKEND.md) may implement and compile adapters in separate SwiftPM libraries with injected test resources. The later Xcode integration owns signed targets, App Group configuration and live access to Finder, Accessibility and Screen Recording.
 
 ## Deferred platform actions
 
-The following are intentionally outside MicaCore and remain blocked until the user approves the UI/Xcode phase:
+The following remain outside MicaCore. Compiling adapter code does not authorize executing these actions or creating app targets:
 
 - Xcode project and app/extension/helper targets;
 - SwiftUI/AppKit settings UI and visual design;

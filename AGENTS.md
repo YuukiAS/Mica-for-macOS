@@ -32,7 +32,7 @@ Keep these identities stable unless the user explicitly approves a migration:
 
 ## Architecture
 
-A real Xcode project will be required later because ClickMate needs an embedded Finder Sync extension, entitlements and App Group communication. It is not part of the current pre-UI core phase.
+A real Xcode project will be required later because ClickMate needs an embedded Finder Sync extension, entitlements and App Group communication. It remains deferred during backend integration.
 
 The intended shape is:
 
@@ -55,9 +55,9 @@ Do not introduce:
 
 ## Current development gate
 
-Until the user explicitly approves the UI/Xcode phase, product development is limited to command-line-testable core code. Do not create or modify an Xcode project, app target, Finder extension target, UI, entitlement, or real permission/deployment flow.
+Follow [the backend implementation brief](docs/BACKEND.md). SwiftPM library targets may implement and compile macOS system adapters separately from the platform-independent MicaCore. Tests must inject isolated resources and fake system effects. Keep the existing toolchain and use one build job at a time.
 
-During this gate, use only the existing command-line Swift toolchain, pure policy/state code, fixtures, mocks and temporary directories. Do not install or update development tools.
+Xcode projects, executable app or extension targets, settings UI, entitlements, live permissions, real system actions and deployment still require separate approval. Leave installed helpers and user data untouched.
 
 ## Settings
 

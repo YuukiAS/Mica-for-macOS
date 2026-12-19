@@ -4,9 +4,29 @@ set -euo pipefail
 repo="$(cd "$(dirname "$0")/.." && pwd -P)"
 cd "$repo"
 
-swift test
-swift test --package-path legacy/nobadge-core
-swift test --package-path legacy/clickmate-core
+# An explicit build root must already exist. Never create a missing mount point.
+verify_package() {
+    local name="$1" package="$2" root
+    local -a args=(--package-path "$package" --jobs 1)
+    if [ "${MICA_BUILD_ROOT+x}" = x ]; then
+        case "$MICA_BUILD_ROOT" in
+            /*) ;;
+            *) printf 'MICA_BUILD_ROOT must be an absolute directory.\n' >&2; return 1 ;;
+        esac
+        root="$(cd "$MICA_BUILD_ROOT" && pwd -P)" || return 1
+        if [ "$root" = / ] || [ ! -w "$root" ]; then
+            printf 'Invalid or unwritable MICA_BUILD_ROOT.\n' >&2
+            return 1
+        fi
+        args+=(--scratch-path "$root/swift/$name" --cache-path "$root/swift/cache")
+    fi
+    swift test "${args[@]}"
+}
+
+command -v rg >/dev/null || { printf 'Missing ripgrep.\n' >&2; exit 1; }
+verify_package mica .
+verify_package nobadge legacy/nobadge-core
+verify_package clickmate legacy/clickmate-core
 
 (
     cd legacy/nobadge-core
@@ -41,17 +61,29 @@ forbidden_artifacts="$(find "$repo" \
     exit 1
 }
 
-if rg -n 'import SwiftUI|^[[:space:]]*import AppKit|:[[:space:]]*View[[:space:]]*\{' Sources Tests; then
+# rg returns 1 only for a clean scan. Propagate missing inputs and I/O errors.
+forbidden_match() {
+    local status
+    if rg "$@"; then
+        return 0
+    else
+        status=$?
+        [ "$status" -eq 1 ] || exit "$status"
+        return 1
+    fi
+}
+
+if forbidden_match -n 'import SwiftUI|^[[:space:]]*import AppKit|:[[:space:]]*View[[:space:]]*\{' Sources Tests; then
     printf 'UI code is forbidden in the pre-UI core.\n' >&2
     exit 1
 fi
 
-if rg -n 'AXIsProcessTrusted|CGRequestScreenCaptureAccess|x-apple\.systempreferences|SMAppService|NSWorkspace[^\n]*open' Sources Tests; then
+if forbidden_match -n 'AXIsProcessTrusted|CGRequestScreenCaptureAccess|x-apple\.systempreferences|SMAppService|NSWorkspace[^\n]*open' Sources Tests; then
     printf 'Real permission, System Settings, or deployment integration is forbidden in the core.\n' >&2
     exit 1
 fi
 
-if rg -n --hidden --glob '!.git/**' --glob '!**/.build/**' \
+if forbidden_match -n --hidden --glob '!.git/**' --glob '!**/.build/**' \
     'BEGIN (RSA|OPENSSH|EC) PRIVATE KEY|AKIA[0-9A-Z]{16}|ghp_[A-Za-z0-9]{20,}|client_secret[[:space:]]*=' .; then
     printf 'Potential secret found.\n' >&2
     exit 1
