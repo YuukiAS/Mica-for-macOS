@@ -130,6 +130,7 @@ public struct ClickMateMigrationPayload: Codable, Equatable, Sendable {
 }
 
 public struct ClickMateConfiguration: Codable, Equatable, Sendable {
+    public var finder = FinderSettings()
     public var features: ClickMateFeatureToggles
     public var finderCutShortcut: ClickMateKeyboardShortcut
     public var screenshotShortcut: ClickMateKeyboardShortcut
@@ -153,11 +154,12 @@ public struct ClickMateConfiguration: Codable, Equatable, Sendable {
     public static let defaults = ClickMateConfiguration()
 
     private enum CodingKeys: String, CodingKey {
-        case features, finderCutShortcut, screenshotShortcut, screenshotSettings, migration
+        case finder, features, finderCutShortcut, screenshotShortcut, screenshotSettings, migration
     }
 
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
+        finder = try container.decodeIfPresent(FinderSettings.self, forKey: .finder) ?? FinderSettings()
         features = try container.decodeIfPresent(ClickMateFeatureToggles.self, forKey: .features)
             ?? ClickMateFeatureToggles()
         finderCutShortcut = try container.decodeIfPresent(
@@ -185,4 +187,44 @@ public enum ClickMateBackendAction: Equatable, Sendable {
 
 public protocol ClickMateCoreAdapter {
     func actions(for configuration: ClickMateConfiguration) -> [ClickMateBackendAction]
+}
+
+public struct FolderGrant: Identifiable, Codable, Equatable, Sendable {
+    public let id: UUID
+    public let directory: URL
+    public let volume: String
+    public let bookmark: Data
+
+    public init(id: UUID = UUID(), directory: URL, volume: String, bookmark: Data) {
+        self.id = id
+        self.directory = directory
+        self.volume = volume
+        self.bookmark = bookmark
+    }
+}
+
+public struct FinderTemplate: Codable, Equatable, Sendable {
+    public var id: String
+    public var name: String
+    public var basename: String
+    public var suffix: String
+    public var contents: String
+
+    public init(id: String, name: String, basename: String, suffix: String, contents: String) {
+        self.id = id
+        self.name = name
+        self.basename = basename
+        self.suffix = suffix
+        self.contents = contents
+    }
+}
+
+public struct FinderSettings: Codable, Equatable, Sendable {
+    public var folders: [FolderGrant] = []
+    public var hidden: Set<String> = []
+    public var topLevel: [String] = ["copyPOSIXPath"]
+    public var templates: [FinderTemplate] = []
+    public var pinnedBundleIDs: [String] = []
+
+    public init() {}
 }

@@ -51,8 +51,10 @@ public struct MicaModuleToggles: Codable, Equatable, Sendable {
 }
 
 public struct MicaPreferences: Codable, Equatable, Sendable {
-    public static let currentSchemaVersion = 1
+    public static let currentSchemaVersion = 2
 
+    public var revision: UInt64 = 0
+    public var launchAtLogin = false
     public var schemaVersion: Int
     public var modules: MicaModuleToggles
     public var autoQuit: AutoQuitConfiguration
@@ -76,15 +78,19 @@ public struct MicaPreferences: Codable, Equatable, Sendable {
     public static let defaults = MicaPreferences()
 
     private enum CodingKeys: String, CodingKey {
-        case schemaVersion, modules, autoQuit, noBadge, clickMate
+        case revision, launchAtLogin, schemaVersion, modules, autoQuit, noBadge, clickMate
     }
 
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
-        schemaVersion = max(
-            1,
-            try container.decodeIfPresent(Int.self, forKey: .schemaVersion) ?? Self.currentSchemaVersion
-        )
+        let version = try container.decodeIfPresent(Int.self, forKey: .schemaVersion) ?? 1
+        guard version > 0 else {
+            throw DecodingError.dataCorruptedError(forKey: .schemaVersion, in: container, debugDescription: "Invalid schema")
+        }
+        // v1 has no revision, exclusions, folder grants or login intent.
+        schemaVersion = max(version, Self.currentSchemaVersion)
+        revision = try container.decodeIfPresent(UInt64.self, forKey: .revision) ?? 0
+        launchAtLogin = try container.decodeIfPresent(Bool.self, forKey: .launchAtLogin) ?? false
         modules = try container.decodeIfPresent(MicaModuleToggles.self, forKey: .modules) ?? MicaModuleToggles()
         autoQuit = try container.decodeIfPresent(AutoQuitConfiguration.self, forKey: .autoQuit) ?? AutoQuitConfiguration()
         noBadge = try container.decodeIfPresent(NoBadgeConfiguration.self, forKey: .noBadge) ?? .defaults

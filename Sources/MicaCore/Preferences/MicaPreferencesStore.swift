@@ -41,8 +41,8 @@ public struct FileMicaPreferencesStore: MicaPreferencesStore, Sendable {
     }
 
     public func load() throws -> MicaPreferences {
-        guard FileManager.default.fileExists(atPath: fileURL.path) else { return .defaults }
-        return try MicaPreferencesCodec.decode(Data(contentsOf: fileURL))
+        do { return try MicaPreferencesCodec.decode(Data(contentsOf: fileURL)) }
+        catch let error as CocoaError where error.code == .fileReadNoSuchFile { return .defaults }
     }
 
     public func save(_ preferences: MicaPreferences) throws {

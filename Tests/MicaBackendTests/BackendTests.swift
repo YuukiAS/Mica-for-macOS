@@ -1,0 +1,170 @@
+import Foundation
+import XCTest
+import MicaCore
+import MicaBackend
+
+@MainActor
+final class FakeSetup: SystemSetup {
+    var grants: Set<MicaSetupRequirement> = []
+    var probes: [MicaSetupRequirement] = []
+    var guides: [MicaSetupRequirement] = []
+    var login = LoginStatus.disabled
+    var rejectLogin = false
+    func status(_ requirement: MicaSetupRequirement, preferences: MicaPreferences) -> MicaSetupStatus {
+        probes.append(requirement)
+        return grants.contains(requirement) ? .satisfied : .missing
+    }
+    func guide(_ requirement: MicaSetupRequirement) throws { guides.append(requirement) }
+    func registerLogin(_ enabled: Bool) throws {
+        if rejectLogin { throw BackendError.registration }
+        login = enabled ? .registered : .disabled
+    }
+}
+
+@MainActor
+final class Probe: BadgeService {
+    var starts = 0
+    var stops = 0
+    var late: (@MainActor @Sendable (ServiceEvent) -> Void)?
+    var dirty = false
+    func start(_ preferences: MicaPreferences, report: @escaping @MainActor @Sendable (ServiceEvent) -> Void) async throws {
+        starts += 1
+        late = report
+        await Task.yield()
+    }
+    func stop() async throws { stops += 1 }
+    func pending() async throws -> Bool { dirty }
+    func restore() async throws { dirty = false }
+}
+
+final class FaultStore: MicaPreferencesStore {
+    var saved = MicaPreferences.defaults
+    var reject = false
+    func load() throws -> MicaPreferences { saved }
+    func save(_ value: MicaPreferences) throws {
+        if reject { throw BackendError.saveFailed }
+        saved = value
+    }
+}
+
+@MainActor
+func makeBackend(_ store: any MicaPreferencesStore, _ system: FakeSetup,
+                 wheel: (any FeatureService)? = nil, quit: (any FeatureService)? = nil,
+                 badges: (any BadgeService)? = nil, finder: (any FeatureService)? = nil,
+                 cut: (any FeatureService)? = nil, shots: (any FeatureService)? = nil) -> MicaBackend {
+    MicaBackend(store: store, setup: system, wheel: wheel ?? Probe(), autoQuit: quit ?? Probe(),
+                badges: badges ?? Probe(), finder: finder ?? Probe(), cut: cut ?? Probe(), screenshots: shots ?? Probe())
+}
+
+@MainActor
+final class BackendTests: XCTestCase {
+    func testPublicLifecycleAndPartialCoverage() async throws {
+        let setup = FakeSetup(), finder = Probe(), store = FaultStore()
+        let app = makeBackend(store, setup, finder: finder)
+        var feed = app.updates().makeAsyncIterator()
+        let first = await feed.next()
+        XCTAssertFalse(first!.started)
+        try await app.send(.start)
+        try await app.send(.change(.feature(.finderTools, true)))
+        XCTAssertTrue(setup.probes.isEmpty)
+        try await app.send(.change(.feature(.finderTools, false)))
+        try await app.send(.change(.module(.clickMate, true)))
+        XCTAssertEqual(app.state.clickMate, .empty)
+        setup.grants = [.folderAccess, .finderExtension]
+        try await app.send(.change(.feature(.finderTools, true)))
+        try await app.send(.change(.feature(.screenshots, true)))
+        try await app.send(.recheck)
+        XCTAssertEqual(finder.starts, 1)
+        XCTAssertEqual(app.state.clickMate, .partial)
+        XCTAssertEqual(app.state.activeFeatures, [.finderTools])
+        XCTAssertTrue(setup.guides.isEmpty)
+        try await app.send(.guide(.screenRecording))
+        setup.grants.insert(.screenRecording)
+        try await app.send(.recheck)
+        XCTAssertEqual(app.state.clickMate, .active)
+        setup.grants.remove(.folderAccess)
+        try await app.send(.recheck)
+        XCTAssertEqual(finder.stops, 1)
+        try await app.send(.change(.module(.clickMate, false)))
+        finder.late?(.failed(.offline))
+        await Task.yield()
+        XCTAssertTrue(app.state.failures.isEmpty)
+        XCTAssertEqual(app.state.selectedFeatures.count, 2)
+        let restarted = makeBackend(store, setup)
+        try await restarted.send(.start)
+        XCTAssertEqual(restarted.state.preferences, app.state.preferences)
+        XCTAssertEqual(setup.guides, [.screenRecording])
+    }
+
+    func testAtomicMigrationProtectionAndRestart() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let url = dir.appendingPathComponent("prefs")
+        let file = FileMicaPreferencesStore(fileURL: url)
+        let setup = FakeSetup()
+        let app = makeBackend(file, setup)
+        for (json, error) in [("{", BackendError.corruptPreferences), (#"{"schemaVersion":9}"#, .newerSchema(9))] {
+            try Data(json.utf8).write(to: url)
+            do { try await app.send(.start); XCTFail() } catch { XCTAssertEqual(error as? BackendError, json == "{" ? .corruptPreferences : .newerSchema(9)) }
+            XCTAssertFalse(app.state.started)
+            XCTAssertEqual(app.state.lastError, error)
+        }
+        try Data(#"{"schemaVersion":1,"modules":{"ctrlWheel":true}}"#.utf8).write(to: url)
+        setup.grants = [.accessibility]
+        try await app.send(.start)
+        try await app.send(.change(.add("com.colliderli.iina")))
+        try await app.send(.shutdown)
+        let second = makeBackend(file, setup)
+        try await second.send(.start)
+        XCTAssertEqual(second.state.preferences.schemaVersion, 2)
+        XCTAssertEqual(second.state.preferences.revision, 1)
+        XCTAssertEqual(second.state.running, [.module(.ctrlWheel)])
+    }
+
+    func testWriteFailureRetryUndoAndConcurrency() async throws {
+        let store = FaultStore(), setup = FakeSetup(), tap = Probe()
+        setup.grants = [.accessibility]
+        let app = makeBackend(store, setup, wheel: tap)
+        try await app.send(.start)
+        store.reject = true
+        do { try await app.send(.change(.module(.ctrlWheel, true))); XCTFail() } catch {}
+        XCTAssertEqual(app.state.lastError, .saveFailed)
+        XCTAssertEqual(tap.starts, 0)
+        store.reject = false
+        try await app.send(.retry(XCTUnwrap(app.state.retryID)))
+        let old = try XCTUnwrap(app.state.undoID)
+        async let one = app.send(.change(.add("A")))
+        async let two = app.send(.change(.add("B")))
+        _ = try await (one, two)
+        XCTAssertEqual(store.saved.autoQuit.allowlist, ["A", "B"])
+        do { try await app.send(.undo(old)); XCTFail() } catch {}
+        XCTAssertEqual(app.state.lastError, .staleOperation)
+        try await app.send(.undo(XCTUnwrap(app.state.undoID)))
+        XCTAssertEqual(store.saved.autoQuit.allowlist.count, 1)
+        XCTAssertEqual(tap.starts, 1)
+        store.saved.revision += 1
+        do { try await app.send(.change(.add("C"))); XCTFail() } catch {}
+        XCTAssertEqual(app.state.lastError, .staleOperation)
+    }
+
+    func testLoginAndConflicts() async throws {
+        let setup = FakeSetup()
+        setup.rejectLogin = true
+        setup.grants = [.screenRecording, .accessibility]
+        let app = makeBackend(FaultStore(), setup)
+        try await app.send(.start)
+        do { try await app.send(.change(.login(true))); XCTFail() } catch {}
+        XCTAssertTrue(app.state.preferences.launchAtLogin)
+        XCTAssertEqual(app.state.login, .disabled)
+        setup.rejectLogin = false
+        try await app.send(.retry(XCTUnwrap(app.state.retryID)))
+        XCTAssertEqual(app.state.login, .registered)
+        try await app.send(.change(.module(.clickMate, true)))
+        try await app.send(.change(.feature(.finderCut, true)))
+        try await app.send(.change(.feature(.screenshots, true)))
+        try await app.send(.change(.shortcut(.screenshots, .finderCutDefault)))
+        XCTAssertEqual(app.state.failures[.clickMate(.screenshots)], .shortcutConflict)
+        XCTAssertEqual(app.state.activeFeatures, [.finderCut])
+    }
+}

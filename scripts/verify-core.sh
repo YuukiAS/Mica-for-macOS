@@ -7,7 +7,7 @@ cd "$repo"
 # An explicit build root must already exist. Never create a missing mount point.
 verify_package() {
     local name="$1" package="$2" root
-    local -a args=(--package-path "$package" --jobs 1)
+    local -a args=(--package-path "$package" --jobs 1 --no-parallel)
     if [ "${MICA_BUILD_ROOT+x}" = x ]; then
         case "$MICA_BUILD_ROOT" in
             /*) ;;
@@ -24,6 +24,7 @@ verify_package() {
 }
 
 command -v rg >/dev/null || { printf 'Missing ripgrep.\n' >&2; exit 1; }
+bash scripts/check-boundary.sh
 verify_package mica .
 verify_package nobadge legacy/nobadge-core
 verify_package clickmate legacy/clickmate-core
@@ -73,16 +74,6 @@ forbidden_match() {
     fi
 }
 
-if forbidden_match -n 'import SwiftUI|^[[:space:]]*import AppKit|:[[:space:]]*View[[:space:]]*\{' Sources Tests; then
-    printf 'UI code is forbidden in the pre-UI core.\n' >&2
-    exit 1
-fi
-
-if forbidden_match -n 'AXIsProcessTrusted|CGRequestScreenCaptureAccess|x-apple\.systempreferences|SMAppService|NSWorkspace[^\n]*open' Sources Tests; then
-    printf 'Real permission, System Settings, or deployment integration is forbidden in the core.\n' >&2
-    exit 1
-fi
-
 if forbidden_match -n --hidden --glob '!.git/**' --glob '!**/.build/**' \
     'BEGIN (RSA|OPENSSH|EC) PRIVATE KEY|AKIA[0-9A-Z]{16}|ghp_[A-Za-z0-9]{20,}|client_secret[[:space:]]*=' .; then
     printf 'Potential secret found.\n' >&2
@@ -90,4 +81,4 @@ if forbidden_match -n --hidden --glob '!.git/**' --glob '!**/.build/**' \
 fi
 
 bash -n scripts/verify-core.sh
-printf 'Mica pre-UI core verification passed.\n'
+printf 'Mica offline backend verification passed.\n'
