@@ -336,11 +336,13 @@ Deferred at the end of Phase 1A0 (see the backend update below):
 - real Finder, screenshot, application, badge and event-tap adapters;
 - real-device regression.
 
-Phase 1B, 1C and 1D are not complete. Only their command-line-testable core prerequisites and frozen migration baselines were completed here.
+This milestone covered the core prerequisites and frozen migration baselines only.
 
 ## Backend integration before the app shell
 
-[Current task and acceptance criteria](docs/BACKEND.md) cover the SwiftPM backend portions of 1A–1D. Implement and compile platform adapters separately from MicaCore. Exercise them through isolated tests. Signed targets, UI, real permissions, deployment and live regression remain deferred. Track backend completion separately from those milestones.
+[Backend scope](docs/BACKEND.md) · [Integration, tests and remaining host checks](docs/BACKEND_ACCEPTANCE.md)
+
+The SwiftPM product MicaBackend owns the four adapters, settings lifecycle and Finder communication. MicaCore remains independent of the platform. Use the serial verification command in the integration guide. The app, signed extension, UI, actual permissions and live regression are separate milestones.
 
 ## Phase 1A — unified shell, settings and permission UX (DEFERRED)
 
@@ -372,7 +374,7 @@ Acceptance:
 
 ## Phase 1B — Ctrl Wheel + Auto Quit
 
-Status: **NOT COMPLETE — core policies are ready; live app integration is deferred**
+Status: **SwiftPM adapter implemented. Signed host and live regression pending.**
 
 Goal: migrate the small modules first.
 
@@ -392,7 +394,7 @@ Acceptance:
 
 ## Phase 1C — NoBadge migration
 
-Status: **NOT COMPLETE — frozen core/config contract is ready; live integration is deferred**
+Status: **SwiftPM adapter implemented. Signed host and live regression pending.**
 
 Goal: migrate NoBadge core/recovery without standalone-product baggage.
 
@@ -414,7 +416,7 @@ Acceptance:
 
 ## Phase 1D — ClickMate migration
 
-Status: **NOT COMPLETE — backend subset/config contract is ready; Finder/UI integration is deferred**
+Status: **SwiftPM adapter implemented. Signed host and live regression pending.**
 
 Goal: migrate validated ClickMate into Mica while reducing redundant app/helper infrastructure.
 

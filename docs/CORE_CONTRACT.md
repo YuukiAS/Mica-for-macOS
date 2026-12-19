@@ -1,6 +1,6 @@
 # Mica Core Contract
 
-This contract is the UI- and platform-independent integration boundary for the later Mica app. The current package performs no permission request, System Settings navigation, Finder extension work, application termination, event posting, badge write, screenshot, installation, or deployment.
+This contract is the UI- and platform-independent integration boundary for the later Mica app. [MicaBackend](BACKEND_ACCEPTANCE.md) owns orchestration and adapters. MicaCore alone performs no permission request, System Settings navigation, Finder extension work, application termination, event posting, badge write, screenshot, installation, or deployment.
 
 ## Module and feature identity
 
@@ -32,7 +32,7 @@ Setup requirements are `accessibility`, `fullDiskAccess`, `screenRecording`, `fi
 
 A disabled feature returns `disabled` without consulting its setup status. Enabling a feature checks only its requirements; missing setup in one feature does not change unrelated runtime states. Disabling stops future handling but does not revoke system permission.
 
-The future integration flow is:
+An isolated core query looks like this. The application calls MicaBackend instead.
 
 ```swift
 var core = MicaCore(runtimeContext: currentRuntimeContext)
@@ -47,9 +47,10 @@ let state = core.setModuleEnabled(.autoQuit, true)
 
 - `schemaVersion`;
 - four top-level module toggles;
-- Auto Quit bundle-ID allowlist;
+- revision for serialized updates and login intent;
+- Auto Quit bundle-ID allowlist and temporary exclusions;
 - NoBadge managed applications and selected Focus identifiers;
-- ClickMate feature toggles, shortcuts, screenshot settings, and migration payload.
+- ClickMate feature toggles, shortcuts, screenshot settings, Finder settings, scoped folder grants and migration payload.
 
 Missing fields decode to safe disabled/empty defaults. Unknown object fields are ignored while known fields and a future schema version remain readable. `MemoryMicaPreferencesStore` and `FileMicaPreferencesStore` provide UI-independent storage seams.
 
@@ -59,7 +60,7 @@ The Mac mini WeChat + Do Not Disturb configuration is available only as `NoBadge
 
 `CtrlWheelPolicyEngine.decide(_:)` accepts a `CtrlWheelSample` and returns `passThrough`, `consume`, or `requestZoom(CtrlWheelOutputRequest)`.
 
-The policy owns target recognition, per-application thresholds, cooldowns, gesture segmentation, inertia filtering, direction, mixed-axis passthrough, and disabled-module passthrough. `CtrlWheelOutputRequest.isStillValid(...)` expresses the required second Control/frontmost-PID/frontmost-bundle check. A later event adapter constructs and posts the actual Command-only key events.
+The policy owns target recognition, per-application thresholds, cooldowns, gesture segmentation, inertia filtering, direction, mixed-axis passthrough, and disabled-module passthrough. `CtrlWheelOutputRequest.isStillValid(...)` expresses the required second Control/frontmost-PID/frontmost-bundle check. The backend event adapter constructs and posts the actual Command-only key events.
 
 ## Auto Quit state machine
 
@@ -73,21 +74,21 @@ Core may emit:
 - `requestTerminate`
 - `clear`
 
-The later platform adapter owns process discovery, AX observation, timers, and normal `NSRunningApplication.terminate()` execution. It must feed the recheck result back into the same state machine rather than terminate directly from a window-close event.
+The platform adapter owns process discovery, AX observation, timers, and normal `NSRunningApplication.terminate()` execution. It must feed the recheck result back into the same state machine rather than terminate directly from a window-close event.
 
 ## NoBadge configuration
 
-`NoBadgeConfiguration` stores managed bundle IDs and selected Focus identifiers. `NoBadgeCoreAdapter` is the seam for connecting the frozen `legacy/nobadge-core` implementation. The later adapter owns Focus observation, compatibility checks, notification-preference access, transactional recovery, and restoration execution.
+`NoBadgeConfiguration` stores managed bundle IDs and selected Focus identifiers. `NoBadgeCoreAdapter` is retained for compatibility with the frozen `legacy/nobadge-core` implementation. The backend adapter owns Focus observation, compatibility checks, notification-preference access, transactional recovery, and restoration execution.
 
-NoBadge platform work must preserve the frozen core's recovery behavior and must run only when the module is enabled and Full Disk Access readiness is satisfied.
+Suppression requires explicit enablement, compatibility and Full Disk Access. Disabling stops observation and restores journaled changes when safe. Pending recovery remains visible while disabled. Explicit recovery requires the same compatibility and permission checks.
 
 ## ClickMate backend contract
 
-`ClickMateConfiguration` stores sub-feature toggles, Finder Cut and screenshot shortcuts, screenshot output preferences, menu command IDs, and opaque selected-folder migration references. `ClickMateCoreAdapter` is the future platform seam.
+`ClickMateConfiguration` stores sub-feature toggles, Finder Cut and screenshot shortcuts, screenshot output preferences, menu command IDs, and opaque selected-folder migration references. `ClickMateCoreAdapter` remains available for compatibility.
 
 The frozen `legacy/clickmate-core` package preserves shortcut validation, duplicate-conflict handling, Finder Cut session state, generated-event marker, session event tap, Command modifiers, 350 ms copy wait, pasteboard invalidation, selection matching, and pure command/path/template helpers.
 
-The [backend phase](BACKEND.md) may implement and compile adapters in separate SwiftPM libraries with injected test resources. The later Xcode integration owns signed targets, App Group configuration and live access to Finder, Accessibility and Screen Recording.
+The [backend brief](BACKEND.md) governs the separate SwiftPM adapter library and injected tests. See [build 17 attribution and integration](BUILD17.md). The later Xcode integration owns signed targets, App Group configuration and live access to Finder, Accessibility and Screen Recording.
 
 ## Deferred platform actions
 
