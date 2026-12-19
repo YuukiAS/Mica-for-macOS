@@ -13,6 +13,12 @@ v1.0 starts with four modules:
 
 The product is intentionally extensible at the feature level: future small macOS quality-of-life modules may be added when a real need appears. Each module must have its own user-facing enable/disable toggle. This is not a plugin framework and does not imply dynamic module loading.
 
+## Desktop app priorities
+
+Gemini and Notion on macOS are primary workflows. Start with [copying a Gemini answer into Notion](TODO.md#gemini-回答复制到-notion), then [changing the colors of an existing Notion equation block](TODO.md#notion-独立公式块改色). Both need independent toggles and desktop acceptance. Use Mica for Web as a reference for formatting and as a fallback. Verify what each client actually exposes before choosing an integration method.
+
+These priorities have no assigned release yet. The four-module v1.0 scope and the Phase 1A approval requirement still apply. [TODO.md](TODO.md) tracks the desktop work and additional migration checks. This roadmap retains the release sequence, local transfers and companion software lists.
+
 ## Product identity
 
 Frozen unless the user explicitly changes it:
@@ -147,7 +153,7 @@ Do not use migration as an excuse to redesign the validated Ctrl Wheel policy.
 
 Auto Quit is no longer a hard-coded two-application feature. It manages a user-editable allowlist of apps.
 
-Initial/default candidates are:
+A fresh install starts with an empty allowlist. Migration candidates are:
 
 - Preview: `com.apple.Preview`
 - Markdown Preview: `doc.md-preview`
@@ -434,6 +440,8 @@ Acceptance:
 ## Phase 2 — controlled Mac mini migration
 
 Goal: replace the deployed Ctrl Wheel, standalone NoBadge and standalone ClickMate only after the complete four-module Mica candidate is verified.
+
+Include the [additional settings and migration checks](TODO.md#四个首发模块的补充验收) when verifying each module.
 
 Sequence:
 

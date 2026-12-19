@@ -15,7 +15,7 @@ Mica for macOS starts with four modules:
 
 Each module has its own toggle.
 
-Auto Quit maintains an editable application list. Initial candidates are Preview, Markdown Preview and IINA; applications can be added or removed later without changing the source code.
+Auto Quit maintains an editable application list. The list starts empty. Preview, Markdown Preview and IINA are migration candidates. Users can add or remove apps at any time.
 
 ## Settings
 
@@ -59,3 +59,7 @@ The validated legacy Ctrl Wheel implementation is preserved in [`legacy/ctrl-whe
 Phase 1A0 — Pre-UI Core Foundation is complete. The repository now has a command-line-tested Swift package for four-module state/readiness, versioned preferences, the migrated Ctrl Wheel policy, the complete Auto Quit state machine, NoBadge and ClickMate frozen core baselines, and the stable [Core Contract](docs/CORE_CONTRACT.md).
 
 No Mica app, Xcode project, UI, permission flow or deployment has been created. Existing Ctrl Wheel, NoBadge and ClickMate installations remain unchanged. The Xcode/app/Finder-extension/UI phases stay deferred until the user explicitly approves them; see [ROADMAP.md](ROADMAP.md).
+
+## Planned desktop workflows
+
+[TODO.md](TODO.md) tracks Gemini App → Notion App copy and paste with editable math, plus text and background colors for existing Notion equation blocks. Both are planned and await desktop validation. [Mica for Web](https://github.com/YuukiAS/Mica-for-Web) owns the browser features.
