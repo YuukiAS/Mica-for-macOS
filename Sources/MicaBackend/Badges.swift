@@ -1,0 +1,167 @@
+import Darwin
+import Foundation
+import MicaCore
+import NoBadgeCore
+
+public struct BadgeStatus: Equatable, Sendable {
+    public var active: Set<String>?
+    public var modes: [NoBadgeFocusSelection] = []
+    public var hidden = 0
+    public init() {}
+}
+
+struct BadgePlatform: Sendable {
+    let version: OperatingSystemVersion
+    let build: String
+    let architecture: String
+
+    static func current() throws -> Self {
+        var size = 0
+        guard sysctlbyname("kern.osversion", nil, &size, nil, 0) == 0, size > 1 else { throw BackendError.incompatible }
+        var bytes = [UInt8](repeating: 0, count: size)
+        guard sysctlbyname("kern.osversion", &bytes, &size, nil, 0) == 0 else { throw BackendError.incompatible }
+        #if arch(arm64)
+        let architecture = "arm64"
+        #else
+        let architecture = "x86_64"
+        #endif
+        return Self(version: ProcessInfo.processInfo.operatingSystemVersion,
+                    build: String(decoding: bytes.dropLast(), as: UTF8.self), architecture: architecture)
+    }
+}
+
+@MainActor
+protocol FocusSource {
+    var accessible: Bool { get }
+    func read() throws -> FocusObservation
+    func observe(_ callback: @escaping Callback) throws -> Cancel
+}
+
+struct DiskFocus: FocusSource {
+    let directory: URL
+
+    var accessible: Bool {
+        let files = [directory.appendingPathComponent("Assertions.json"), FileNotificationStore.currentURL]
+        return files.allSatisfy { access($0.path, R_OK) == 0 }
+    }
+
+    func read() throws -> FocusObservation {
+        let data = try Data(contentsOf: directory.appendingPathComponent("Assertions.json"))
+        let config = directory.appendingPathComponent("ModeConfigurations.json")
+        let modes = FileManager.default.fileExists(atPath: config.path) ? try Data(contentsOf: config) : nil
+        return FocusDecoder.decode(assertions: data, configurations: modes)
+    }
+
+    func observe(_ callback: @escaping Callback) throws -> Cancel {
+        let fd = open(directory.path, O_EVTONLY | O_CLOEXEC)
+        guard fd >= 0 else { throw BackendError.setup(.fullDiskAccess) }
+        let source = DispatchSource.makeFileSystemObjectSource(fileDescriptor: fd,
+            eventMask: [.write, .rename, .delete, .revoke], queue: .main)
+        source.setEventHandler { MainActor.assumeIsolated { callback() } }
+        source.setCancelHandler { close(fd) }
+        source.resume()
+        return { source.cancel() }
+    }
+}
+
+@MainActor
+final class BadgeCoordinator: BadgeService {
+    private let engine: BadgeEngine
+    private let compatible: Bool
+    private let focus: any FocusSource
+    private var watcher: Cancel?
+    private var configuration: NoBadgeConfiguration?
+    private var revision = UUID()
+    private var change: Task<Void, Never>?
+    private(set) var status = BadgeStatus()
+
+    init(platform: BadgePlatform, store: any NotificationStore, journal: any JournalPersistence,
+         refresher: any DaemonRefreshing, focus: any FocusSource, delay: Duration, interval: TimeInterval) throws {
+        guard let resource = Bundle.module.url(forResource: "Compatibility", withExtension: "json")
+        else { throw BackendError.incompatible }
+        let manifest = try JSONDecoder().decode(CompatibilityManifest.self, from: Data(contentsOf: resource))
+        compatible = manifest.profile(for: platform.version, osBuild: platform.build, architecture: platform.architecture) != nil
+        self.focus = focus
+        engine = BadgeEngine(store: store, journals: journal, refresher: refresher,
+                             version: "Mica-1", osBuild: platform.build, verificationDelay: delay,
+                             refreshInterval: interval,
+                             compatibleRecoveryBuildPrefixes: manifest.recoveryBuildPrefixes(architecture: platform.architecture))
+    }
+
+    func pending() async throws -> Bool {
+        // A live suppression session has a journal too. It needs recovery only
+        // after the owner stops or a transaction fails.
+        if configuration != nil { return false }
+        return try await engine.pendingRecovery()
+    }
+
+    func restore() async throws {
+        guard compatible else { throw BackendError.incompatible }
+        guard try await engine.pendingRecovery() else { return }
+        guard focus.accessible else { throw BackendError.setup(.fullDiskAccess) }
+        do {
+            _ = try await engine.restore()
+            status.hidden = 0
+        } catch { throw BackendError.recoveryPending }
+    }
+
+    func start(_ preferences: MicaPreferences,
+               report: @escaping @MainActor @Sendable (ServiceEvent) -> Void) async throws {
+        try await restore()
+        let token = revision
+        configuration = preferences.noBadge
+        watcher = try focus.observe { [weak self] in
+            guard let self, self.revision == token else { return }
+            self.change?.cancel()
+            self.change = Task {
+                await self.engine.invalidatePendingSuppression()
+                do {
+                    try await Task.sleep(for: .milliseconds(100))
+                    guard self.revision == token else { return }
+                    try await self.refresh()
+                    if !Task.isCancelled && self.revision == token { report(.recovered) }
+                } catch {
+                    guard self.revision == token, !Task.isCancelled else { return }
+                    report(.failed(error as? BackendError ?? .recoveryPending))
+                }
+            }
+        }
+        try await refresh()
+    }
+
+    func refresh() async throws {
+        guard let config = configuration, compatible else { throw BackendError.incompatible }
+        guard focus.accessible else { throw BackendError.setup(.fullDiskAccess) }
+        let observation = try focus.read()
+        status.active = observation.activeIDs
+        status.modes = observation.modes.map { .init(identifier: $0.id, displayName: $0.name) }
+        var settings = UserSettings()
+        settings.setupRevision = UserSettings.currentSetupRevision
+        settings.onboardingComplete = true
+        settings.automationEnabled = true
+        settings.selectedFocusIDs = Set(config.selectedFocuses.map(\.identifier))
+        if settings.selectedFocusIDs?.contains("doNotDisturb") == true {
+            settings.selectedFocusIDs?.insert("com.apple.donotdisturb.mode.default")
+        }
+        let desired = PolicyReducer.desired(settings: settings, focus: observation, now: .now,
+                                             capable: true, recoveryPending: false)
+        guard desired != .unknown else { throw BackendError.invalidSnapshot }
+        let ids = Set(config.managedApplications.map(\.bundleIdentifier))
+        let result = try await engine.reconcile(hidden: desired == .hidden && !ids.isEmpty,
+                                                eligibleIDs: ids, qualified: compatible)
+        status.hidden = result.hiddenCount
+    }
+
+    func stop() async throws {
+        revision = UUID()
+        watcher?()
+        watcher = nil
+        configuration = nil
+        change?.cancel()
+        await engine.invalidatePendingSuppression()
+        await change?.value
+        change = nil
+        if try await engine.pendingRecovery() { try await restore() }
+        status = BadgeStatus()
+    }
+}

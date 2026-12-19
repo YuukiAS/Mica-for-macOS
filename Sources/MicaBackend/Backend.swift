@@ -23,6 +23,7 @@ public struct BackendState: Sendable {
     public internal(set) var running: Set<MicaFeatureID> = []
     public internal(set) var missing: [MicaFeatureID: Set<MicaSetupRequirement>] = [:]
     public internal(set) var failures: [MicaFeatureID: BackendError] = [:]
+    public internal(set) var badgeStatus = BadgeStatus()
     public internal(set) var recoveryPending = false
     public internal(set) var lastError: BackendError?
     public internal(set) var retryID: UUID?
@@ -256,6 +257,7 @@ public final class MicaBackend {
     }
 
     private func pending() async {
+        if let service = badges as? BadgeCoordinator { state.badgeStatus = service.status }
         do { state.recoveryPending = try await badges.pending() }
         catch {
             state.recoveryPending = true
