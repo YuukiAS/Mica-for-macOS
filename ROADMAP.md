@@ -19,7 +19,7 @@ Mica for macOS owns macOS desktop app enhancements and system integration, inclu
 
 ## Desktop app priorities
 
-Gemini and Notion on macOS are primary workflows. Start with [copying a Gemini answer into Notion](TODO.md#gemini-回答复制到-notion), then [changing the colors of an existing Notion equation block](TODO.md#notion-独立公式块改色). Also support [exporting an entire Gemini desktop conversation](TODO.md#gemini-macos-客户端对话导出). Each workflow needs its own toggle and desktop acceptance. Use Mica for Web as a reference for formatting and as a fallback. Verify what each client actually exposes before choosing an integration method.
+Gemini and Notion on macOS are primary workflows. Start with [copying a Gemini answer into Notion](TODO.md#gemini-回答复制到-notion), then [changing the colors of an existing Notion equation block](TODO.md#notion-独立公式块改色). Also support [exporting an entire Gemini desktop conversation](TODO.md#gemini-macos-客户端对话导出). [Temporary Gemini highlights](TODO.md#gemini-临时高亮与-pdf-导出) stay in memory during reading and travel with the exported PDF. Reopening a chat does not require restoring marks. Verify in-app selection and placement separately from PDF rendering. Each workflow needs its own toggle and desktop acceptance. Use Mica for Web as a reference for formatting and as a fallback. Verify what each client actually exposes before choosing an integration method.
 
 These priorities have no assigned release yet. The four-module v1.0 scope and the Phase 1A approval requirement still apply. [TODO.md](TODO.md) tracks the desktop work and additional migration checks. This roadmap retains the release sequence, local transfers and companion software lists.
 
