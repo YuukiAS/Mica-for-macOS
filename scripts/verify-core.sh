@@ -7,7 +7,7 @@ cd "$repo"
 # An explicit build root must already exist. Never create a missing mount point.
 verify_package() {
     local name="$1" package="$2" root
-    local -a args=(--package-path "$package" --jobs 1 --no-parallel)
+    local -a args=(--package-path "$package" --jobs 1 --no-parallel -Xswiftc -j1 --disable-automatic-resolution)
     if [ "${MICA_BUILD_ROOT+x}" = x ]; then
         case "$MICA_BUILD_ROOT" in
             /*) ;;
@@ -50,18 +50,6 @@ do
     [ -f "$required" ] || { printf 'Missing required core artifact: %s\n' "$required" >&2; exit 1; }
 done
 
-forbidden_artifacts="$(find "$repo" \
-    -path "$repo/.git" -prune -o \
-    -path '*/.build' -prune -o \
-    -path "$repo/legacy/ctrl-wheel" -prune -o \
-    \( -name '*.xcodeproj' -o -name project.pbxproj -o -name '*.entitlements' \
-       -o -name '*.app' -o -name '*FinderExtension*' -o -name '*FinderSync*' \
-       -o -name install.sh -o -name uninstall.sh -o -name deploy.sh \) -print)"
-[ -z "$forbidden_artifacts" ] || {
-    printf 'Forbidden pre-UI artifact found:\n%s\n' "$forbidden_artifacts" >&2
-    exit 1
-}
-
 # rg returns 1 only for a clean scan. Propagate missing inputs and I/O errors.
 forbidden_match() {
     local status
@@ -81,4 +69,5 @@ if forbidden_match -n --hidden --glob '!.git/**' --glob '!**/.build/**' \
 fi
 
 bash -n scripts/verify-core.sh
-printf 'Mica offline backend verification passed.\n'
+bash -n scripts/check-boundary.sh
+printf 'Mica offline library verification passed.\n'

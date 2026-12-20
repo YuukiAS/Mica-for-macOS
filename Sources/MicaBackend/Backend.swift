@@ -121,8 +121,9 @@ public final class MicaBackend {
             self?.publish()
         }
         (services[.clickMate(.finderTools)] as? FinderHost)?.update = { [weak self] result in
-            self?.state.file = result
-            self?.publish()
+            guard let self, self.state.started, self.applied[.clickMate(.finderTools)] != nil else { return }
+            self.state.file = result
+            self.publish()
         }
         (services[.clickMate(.screenshots)] as? CaptureService)?.update = { [weak self] result in
             self?.state.capture = result
@@ -165,18 +166,26 @@ public final class MicaBackend {
             guard state.retryID == id, let retry else { throw BackendError.staleOperation }
             request = retry
         }
-        state.retryID = nil
-        retry = nil
-        state.lastError = nil
+        // A passive foreground refresh must not consume a pending retry.
+        let keepRetry: Bool
+        if case .recheck = action { keepRetry = state.retryID != nil } else { keepRetry = false }
+        if !keepRetry {
+            state.retryID = nil
+            retry = nil
+            state.lastError = nil
+        }
         do {
             try await perform(request)
             publish()
             return state
         } catch {
             let failure = error as? BackendError ?? .unavailable
+            if keepRetry { throw failure }
             state.lastError = failure
             if failure != .staleOperation {
-                retry = request
+                // A login change can fail after its preference was committed.
+                // Reapply that intent, never replay a consumed undo ticket.
+                retry = failure == .registration ? .change(.login(state.preferences.launchAtLogin)) : request
                 state.retryID = UUID()
             }
             publish()
@@ -356,6 +365,10 @@ public final class MicaBackend {
             switch key {
             case .module(let id): guard prefs.modules[id] else { continue }
             case .clickMate(let id): guard prefs.modules.clickMate && click.features[id] else { continue }
+            }
+            if key == .clickMate(.finderTools), services[key] is MissingFinderContainer {
+                state.failures[key] = .missingContainer
+                continue
             }
             if key == .clickMate(.screenshots) || key == .clickMate(.finderCut) {
                 let shortcut = key == .clickMate(.screenshots) ? click.screenshotShortcut : click.finderCutShortcut

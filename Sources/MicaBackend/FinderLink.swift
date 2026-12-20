@@ -166,10 +166,12 @@ final class SharedChannel: FinderChannel {
         let files = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
         var result: [FinderMessage] = []
         for file in files where file.pathExtension == "command" {
-            let data = try Data(contentsOf: file)
-            try FileManager.default.removeItem(at: file)
-            let message = try JSONDecoder().decode(FinderMessage.self, from: data)
-            guard message.id.uuidString == file.deletingPathExtension().lastPathComponent else { throw BackendError.staleCommand }
+            // Claim independently. Never replay a consumed command or discard
+            // good neighbours because one sender left a damaged file.
+            guard let data = try? Data(contentsOf: file),
+                  (try? FileManager.default.removeItem(at: file)) != nil,
+                  let message = try? JSONDecoder().decode(FinderMessage.self, from: data),
+                  message.id.uuidString == file.deletingPathExtension().lastPathComponent else { continue }
             result.append(message)
         }
         return result.sorted { $0.created < $1.created }

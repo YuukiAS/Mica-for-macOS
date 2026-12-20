@@ -19,7 +19,13 @@ struct FinderMenuContext {
     }
 
     var destinationDirectory: URL? {
-        FileActions.destinationDirectory(selectedURLs: selectedURLs, targetedURL: targetedURL)
+        if selectedURLs.count == 1, let first = selectedURLs.first {
+            return first.hasDirectoryPath ? first : first.deletingLastPathComponent()
+        }
+        if let first = selectedURLs.first {
+            return first.deletingLastPathComponent()
+        }
+        return targetedURL
     }
 
     var actionURLs: [URL] { selectedURLs }

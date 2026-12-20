@@ -1,14 +1,6 @@
 import Foundation
 import MicaCore
 
-public enum BackendError: Error, Equatable, Sendable {
-    case corruptPreferences, newerSchema(Int), readFailed, saveFailed, staleOperation
-    case notStarted, unavailable, invalidConfiguration, shortcutConflict, registration
-    case setup(MicaSetupRequirement), recoveryPending, incompatible, invalidSnapshot
-    case offline, wrongVolume, staleBookmark, outsideGrant, readOnly, staleCommand
-    case clipboard, selection, timeout, capture, cancelled, fileOperation
-}
-
 // All app windows share the main-actor writer. Check the last accepted
 // snapshot before the atomic rename, including edits outside the running app.
 @MainActor

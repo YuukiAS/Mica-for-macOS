@@ -15,11 +15,12 @@ public struct CaptureArea: Sendable, Equatable {
 }
 
 public enum CaptureAction: Sendable {
+    case preview(CaptureArea), previewScroll, confirm(UUID)
     case single(CaptureArea), begin(CaptureArea), append, finish, cancel
 }
 
 public enum CaptureState: Equatable, Sendable {
-    case idle, selectArea(UUID), working, scrolling(frames: Int, height: Int), saved(URL?)
+    case preview(UUID), idle, selectArea(UUID), working, scrolling(frames: Int, height: Int), saved(URL?)
 }
 
 @MainActor
@@ -37,6 +38,7 @@ final class CaptureService: FeatureService {
     private var session = UUID()
     private var area: CaptureArea?
     private var stitcher: LongScreenshotStitcher?
+    private(set) var preview: CGImage?
     private var busy = false
     var status = CaptureState.idle
     var update: ((CaptureState) -> Void)?
@@ -47,7 +49,7 @@ final class CaptureService: FeatureService {
         let generation = UUID()
         session = generation
         cancel = try io.register(preferences.clickMate.screenshotShortcut) { [weak self] in
-            guard let self, self.session == generation, !self.busy, self.area == nil else { return }
+            guard let self, self.session == generation, !self.busy, self.area == nil, self.preview == nil else { return }
             self.emit(.selectArea(UUID()))
         }
         settings = preferences.clickMate.screenshotSettings
@@ -69,6 +71,7 @@ final class CaptureService: FeatureService {
     private var operation = UUID()
     private func reset() {
         operation = UUID()
+        preview = nil
         stitcher = nil
         area = nil
         busy = false
@@ -79,6 +82,9 @@ final class CaptureService: FeatureService {
         guard let settings else { throw BackendError.notStarted }
         if case .cancel = action { reset(); return status }
         guard !busy else { throw BackendError.staleOperation }
+        if preview != nil {
+            guard case .confirm = action else { throw BackendError.staleOperation }
+        }
         let guardID = operation
         let previous = status
         busy = true
@@ -94,6 +100,26 @@ final class CaptureService: FeatureService {
         }
         switch action {
         case .cancel: break
+        case .confirm(let id):
+            try validate()
+            guard previous == .preview(id), let image = preview else { throw BackendError.staleOperation }
+            let url = try io.output(image, settings: settings)
+            preview = nil
+            emit(.saved(url))
+        case .preview(let selection):
+            guard area == nil else { throw BackendError.staleOperation }
+            let image = try await io.frame(selection)
+            try validate()
+            preview = image
+            emit(.preview(UUID()))
+        case .previewScroll:
+            guard let stitcher else { throw BackendError.staleOperation }
+            let image = try await Task.detached(priority: .utility) { try stitcher.makeImage() }.value
+            try validate()
+            self.stitcher = nil
+            area = nil
+            preview = image
+            emit(.preview(UUID()))
         case .single(let selection):
             guard area == nil else { throw BackendError.staleOperation }
             let image = try await io.frame(selection)

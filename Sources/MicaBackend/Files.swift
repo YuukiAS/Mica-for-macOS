@@ -11,6 +11,7 @@ public enum FileRequest: Sendable {
 
 public struct FileResult: Sendable {
     public internal(set) var outputs: [URL] = []
+    public internal(set) var archiveURL: URL?
     public internal(set) var entries: [String] = []
     public internal(set) var contents: Data?
     public internal(set) var failures: [URL] = []
@@ -83,6 +84,7 @@ private enum FileWork: Sendable {
         case let .restore(receipt):
             finish(FileActions.restoreMovedItems(receipt, isCancelled: { Task.isCancelled }))
         case let .archive(url, entry, data, backup):
+            result.archiveURL = url
             let archive = try ZipArchiveEditor.open(url)
             if let entry {
                 guard let item = archive.entries.first(where: { $0.name == entry }),
@@ -209,7 +211,7 @@ final class FinderHost: FeatureService {
                             continue
                         }
                         do { _ = try await self.execute(.menu(message.token, message.context), id: message.id) }
-                        catch { self.update?(.failed(message.id, error as? BackendError ?? .fileOperation)) }
+                        catch { if Task.isCancelled { return } }
                     }
                 } catch { self.report?(.failed(.fileOperation)); return }
             }
@@ -221,8 +223,20 @@ final class FinderHost: FeatureService {
     }
 
     func execute(_ request: FileRequest, id: UUID) async throws -> FileResult {
-        guard let active, current == nil, try channel.latest() == active else { throw BackendError.staleCommand }
+        guard let active, current == nil, try channel.latest() == active else {
+            if current == nil, self.active != nil { update?(.failed(id, .staleCommand)) }
+            throw BackendError.staleCommand
+        }
         try Task.checkCancellation()
+        do { return try await perform(request, id: id, active: active) }
+        catch {
+            let failure = error as? BackendError ?? .fileOperation
+            if self.active == active { update?(.failed(id, failure)) }
+            throw failure
+        }
+    }
+
+    private func perform(_ request: FileRequest, id: UUID, active: FinderSnapshot) async throws -> FileResult {
         current = id
         update?(.progress(id, completed: 0, total: 0))
         defer { current = nil; worker = nil }
@@ -300,7 +314,7 @@ final class FinderHost: FeatureService {
         if let work {
             let emit: @Sendable (Int64, Int64) -> Void = { [weak self] done, total in
                 Task { @MainActor in
-                    if self?.current == id { self?.update?(.progress(id, completed: done, total: total)) }
+                    if self?.current == id, self?.active == active { self?.update?(.progress(id, completed: done, total: total)) }
                 }
             }
             let task = Task.detached(priority: .utility) { try work.run(progress: emit) }
@@ -321,6 +335,7 @@ final class FinderHost: FeatureService {
             }
             if let text = result.text, !task.isCancelled { try effects.copy(text) }
         }
+        guard self.active == active else { throw BackendError.staleCommand }
         update?(.finished(id, result))
         return result
     }

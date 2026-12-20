@@ -2,12 +2,20 @@ import AppKit
 import MicaCore
 import NoBadgeCore
 
+@MainActor
+final class MissingFinderContainer: FeatureService {
+    func start(_ preferences: MicaPreferences,
+               report: @escaping @MainActor @Sendable (ServiceEvent) -> Void) async throws {
+        throw BackendError.missingContainer
+    }
+    func stop() async throws {}
+}
+
 extension MicaBackend {
     // The app target supplies its signed container. There is deliberately no
     // fallback to a standalone app, standard defaults, or a public temp folder.
-    public static func production(supportDirectory: URL, groupContainer: URL) throws -> MicaBackend {
-        guard supportDirectory.isFileURL, groupContainer.isFileURL,
-              supportDirectory.standardizedFileURL != groupContainer.standardizedFileURL else {
+    public static func production(supportDirectory: URL, groupContainer: URL?) throws -> MicaBackend {
+        guard supportDirectory.isFileURL else {
             throw BackendError.invalidConfiguration
         }
         let focus = DiskFocus(directory: FileManager.default.homeDirectoryForCurrentUser
@@ -20,7 +28,13 @@ extension MicaBackend {
             refresher: UserNotificationRefresher(), focus: focus, delay: .milliseconds(500), interval: 10)
         let start = ContinuousClock.now
         let cut = CutService(MacCutIO(), schedule: MacWindows.after, now: { start.duration(to: .now) })
-        let host = FinderHost(channel: SharedChannel(groupContainer), folders: folders, cut: cut, effects: MacFinderEffects())
+        let host: any FeatureService
+        if let groupContainer, groupContainer.isFileURL,
+           groupContainer.standardizedFileURL != supportDirectory.standardizedFileURL {
+            host = FinderHost(channel: SharedChannel(groupContainer), folders: folders, cut: cut, effects: MacFinderEffects())
+        } else {
+            host = MissingFinderContainer()
+        }
         return MicaBackend(store: FileMicaPreferencesStore(fileURL: supportDirectory.appendingPathComponent("settings.json")),
             setup: setup, wheel: MacWheel(), autoQuit: AutoQuitService(MacWindows(), schedule: MacWindows.after),
             badges: badges, finder: host, cut: cut, screenshots: CaptureService(MacCapture()))
@@ -33,6 +47,7 @@ extension MicaBackend {
     }
 
     private func host() throws -> FinderHost {
+        guard !(services[.clickMate(.finderTools)] is MissingFinderContainer) else { throw BackendError.missingContainer }
         guard state.started, let host = services[.clickMate(.finderTools)] as? FinderHost else {
             throw BackendError.notStarted
         }
@@ -68,6 +83,10 @@ extension MicaBackend {
     public func performFile(_ request: FileRequest, id: UUID = UUID()) async throws -> FileResult {
         guard state.running.contains(.clickMate(.finderTools)) else { throw BackendError.notStarted }
         return try await host().execute(request, id: id)
+    }
+
+    public var previewImage: CGImage? {
+        (services[.clickMate(.screenshots)] as? CaptureService)?.preview
     }
 
     public func cancelFile(_ id: UUID) throws { try host().cancel(id) }

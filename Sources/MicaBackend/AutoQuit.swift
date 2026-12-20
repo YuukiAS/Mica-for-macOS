@@ -3,8 +3,6 @@ import ApplicationServices
 import MicaCore
 
 typealias ProcessKey = AutoQuitProcessKey
-typealias Cancel = @MainActor () -> Void
-typealias Callback = @MainActor @Sendable () -> Void
 
 @MainActor
 protocol WindowSource {

@@ -106,6 +106,34 @@ private final class Rig {
 
 @MainActor
 final class FinderTests: XCTestCase {
+    func testMissingContainerOnlyBlocksFinderTools() async throws {
+        let setup = FakeSetup()
+        setup.grants = [.accessibility, .finderExtension, .folderAccess]
+        let app = makeBackend(FaultStore(), setup, finder: MissingFinderContainer())
+        try await app.send(.start)
+        XCTAssertTrue(app.state.failures.isEmpty)
+        try await app.send(.change(.module(.ctrlWheel, true)))
+        try await app.send(.change(.module(.clickMate, true)))
+        try await app.send(.change(.feature(.finderCut, true)))
+        try await app.send(.change(.feature(.finderTools, true)))
+        XCTAssertEqual(app.state.running, [.module(.ctrlWheel), .clickMate(.finderCut)])
+        XCTAssertEqual(app.state.failures, [.clickMate(.finderTools): .missingContainer])
+        XCTAssertNil(app.state.finderCoverage)
+    }
+
+    func testDamagedCommandDoesNotDropValidSiblings() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let channel = SharedChannel(root)
+        try channel.publish(.init(sequence: 1, enabled: true, cut: false, settings: .init(), order: []))
+        let id = UUID()
+        try channel.submit(.init(id: id, sequence: 1, context: .init(directory: root, selection: [], blank: true),
+                                 token: "command:copyPOSIXPath", created: .now))
+        try Data([0]).write(to: channel.directory.appendingPathComponent("broken.command"))
+        XCTAssertEqual(try channel.drain().map(\.id), [id])
+        XCTAssertTrue(try channel.drain().isEmpty)
+    }
+
     func testReceiverStartsBeforeFirstHostPublication() async throws {
         let r = Rig()
         let dir = try r.folder("Desktop")

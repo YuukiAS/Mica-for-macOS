@@ -4,16 +4,6 @@ import Foundation
 import ImageIO
 
 enum FileActions {
-    static func destinationDirectory(selectedURLs: [URL], targetedURL: URL?) -> URL? {
-        if selectedURLs.count == 1, let first = selectedURLs.first {
-            return first.hasDirectoryPath ? first : first.deletingLastPathComponent()
-        }
-        if let first = selectedURLs.first {
-            return first.deletingLastPathComponent()
-        }
-        return targetedURL
-    }
-
     static func metadataSummary(urls: [URL]) -> String {
         urls.map { url in
             var lines = [String]()

@@ -42,6 +42,35 @@ private final class Pixels: CaptureIO {
 
 @MainActor
 final class CaptureTests: XCTestCase {
+    func testPreviewRequiresConfirmationAndExpiresOnRevocation() async throws {
+        let io = Pixels(), setup = FakeSetup()
+        let app = makeBackend(FaultStore(), setup, shots: CaptureService(io))
+        setup.grants = [.screenRecording]
+        try await app.send(.start)
+        try await app.send(.change(.feature(.screenshots, true)))
+        try await app.send(.change(.module(.clickMate, true)))
+        let area = CaptureArea(display: 1, rect: .init(x: 0, y: 0, width: 96, height: 160))
+        try await app.capture(.preview(area))
+        guard case .preview(let first) = app.state.capture else { return XCTFail() }
+        XCTAssertEqual(app.previewImage?.height, 160)
+        XCTAssertTrue(io.outputs.isEmpty)
+        try await app.capture(.cancel)
+        XCTAssertNil(app.previewImage)
+        try await app.capture(.begin(area))
+        try await app.capture(.previewScroll)
+        guard case .preview(let second) = app.state.capture else { return XCTFail() }
+        do { try await app.capture(.confirm(first)); XCTFail() } catch {}
+        XCTAssertTrue(io.outputs.isEmpty)
+        try await app.capture(.confirm(second))
+        XCTAssertEqual(io.outputs, [160])
+        try await app.capture(.preview(area))
+        setup.grants = []
+        guard case .preview(let third) = app.state.capture else { return XCTFail() }
+        do { try await app.capture(.confirm(third)); XCTFail() } catch {}
+        XCTAssertNil(app.previewImage)
+        XCTAssertEqual(io.outputs, [160])
+    }
+
     func testIndependentRecordingGateStitchAndCancel() async throws {
         let io = Pixels(), setup = FakeSetup()
         let capture = CaptureService(io)
