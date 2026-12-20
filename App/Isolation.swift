@@ -30,6 +30,7 @@ enum Isolation {
     static let setup = Setup()
     static let badges = Service()
     static let io = Inspection(root: root)
+    static var cancelSelection = false
     static let area = CaptureArea(display: 0, rect: CGRect(x: 0, y: 0, width: 240, height: 160))
     static var urls: [URL] = []
     static var app: (String, String)? = ("com.colliderli.iina", "IINA")
@@ -179,6 +180,17 @@ enum Isolation {
             try await settle()
             print("workflow width=\(width) clicks=7 keys=2 scrolls=0")
         }
+        setup.granted.insert(.screenRecording)
+        try await model.backend.send(.change(.module(.clickMate, true)))
+        try await model.backend.send(.change(.feature(.screenshots, true)))
+        try await settle()
+        model.go(.menu)
+        try await settle()
+        cancelSelection = true
+        model.startSelection(false)
+        try await settle()
+        guard model.page == .menu, win.isVisible, model.state.capture == .idle, io.outputCount == 0 else { exit(49) }
+        cancelSelection = false
     }
 
     static func matrix(_ win: NSWindow, _ model: SettingsModel) async throws {

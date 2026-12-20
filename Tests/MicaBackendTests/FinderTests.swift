@@ -410,6 +410,15 @@ final class FinderTests: XCTestCase {
         do { _ = try await r.app.performFile(.undoMove(ticket)); XCTFail() } catch {}
         let duplicate = try await r.app.performFile(.menu("command:duplicateTimestamp", ctx))
         XCTAssertEqual(duplicate.outputs.count, 1)
+        let pair = FinderContext(directory: dir, selection: [file, try XCTUnwrap(duplicate.outputs.first)], blank: false)
+        let moved = try await r.app.performFile(.menu("command:moveToNewFolder", pair))
+        let missing = try XCTUnwrap(moved.outputs.last)
+        try FileManager.default.removeItem(at: missing)
+        let restored = try await r.app.performFile(.undoMove(try XCTUnwrap(moved.undoID)))
+        XCTAssertEqual(restored.outputs, [file])
+        XCTAssertEqual(restored.failures, [missing])
+        XCTAssertNotNil(restored.undoID)
+        XCTAssertEqual(r.app.state.moves.first?.count, 1)
         let task = Task { @MainActor in try await r.app.performFile(.menu("command:compress", ctx)) }
         task.cancel()
         do { _ = try await task.value; XCTFail() } catch is CancellationError {}

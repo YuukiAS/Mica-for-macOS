@@ -266,6 +266,9 @@ enum Words: String, CaseIterable {
     case lostAccess
     case saving
 
+    case discardDraft
+    case confirmDiscard
+
     private static let strings: [String: String] = {
         guard let url = Bundle.main.url(forResource: "Copy", withExtension: "json"),
               let data = try? Data(contentsOf: url),

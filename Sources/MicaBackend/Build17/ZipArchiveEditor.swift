@@ -120,6 +120,7 @@ enum ZipArchiveEditor {
             replacing: replacement,
             contents: contents
         )
+        try Task.checkCancellation()
         try rewritten.write(to: temporaryURL, options: .withoutOverwriting)
         try copyFilePermissions(from: archive.url, to: temporaryURL)
         try verify(
@@ -129,6 +130,8 @@ enum ZipArchiveEditor {
             originalEntries: layout.entries
         )
 
+        // Past this point keep the backup and replacement together.
+        try Task.checkCancellation()
         if createBackup {
             var backupURL = archive.url.appendingPathExtension("bak")
             if FileManager.default.fileExists(atPath: backupURL.path) {

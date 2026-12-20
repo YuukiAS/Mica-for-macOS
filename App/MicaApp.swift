@@ -104,24 +104,31 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
 
     private func select(scroll: Bool) {
         guard let model, selecting == nil, model.state.activeFeatures.contains(.screenshots) else { return }
-        #if MICA_ISOLATION
-        model.capture(scroll ? .begin(Isolation.area) : .preview(Isolation.area))
-        #else
+        let wasVisible = window?.isVisible == true
         window?.orderOut(nil)
-        let picker = AreaPicker { [weak self, weak model] area in
+        let finish: (CaptureArea?) -> Void = { [weak self, weak model] area in
             guard let self, let model else { return }
             selecting = nil
             Task {
-                if let area {
-                    do {
-                        try await Task.sleep(for: .milliseconds(140))
-                        try await model.backend.capture(scroll ? .begin(area) : .preview(area))
-                    } catch { model.problem = SettingsModel.message(error) }
-                } else { model.capture(.cancel) }
-                model.go(.screenshots)
+                guard let area else {
+                    _ = try? await model.backend.capture(.cancel)
+                    if wasVisible && !shuttingDown { showSettings() }
+                    return
+                }
+                do {
+                    try await Task.sleep(for: .milliseconds(140))
+                    guard !shuttingDown else { return }
+                    try await model.backend.capture(scroll ? .begin(area) : .preview(area))
+                    model.go(.screenshots)
+                } catch { model.problem = SettingsModel.message(error) }
+                guard !shuttingDown else { return }
                 showSettings()
             }
         }
+        #if MICA_ISOLATION
+        finish(Isolation.cancelSelection ? nil : Isolation.area)
+        #else
+        let picker = AreaPicker(completion: finish)
         selecting = picker
         picker.show()
         #endif

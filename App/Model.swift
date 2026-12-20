@@ -17,6 +17,7 @@ final class SettingsModel: ObservableObject {
     @Published var selected: UUID?
     @Published var problem: Words?
     @Published var saving = false
+    @Published var archives: [ArchiveDraft] = []
     @Published var copied: UUID?
     @Published var diagnostics: [UUID: DirectoryAccess] = [:]
     @Published private(set) var previousGrants: Set<MicaSetupRequirement> = []
@@ -73,6 +74,16 @@ final class SettingsModel: ObservableObject {
         }
         if case let .finished(id, result) = value.file, id != lastTask {
             lastTask = id
+            if let url = result.archiveURL, !result.entries.isEmpty {
+                if let draft = archives.first(where: { $0.url == url }) {
+                    if draft.original == nil {
+                        draft.entries = result.entries
+                        draft.entry = nil
+                    }
+                } else {
+                    archives.insert(ArchiveDraft(url: url, entries: result.entries), at: 0)
+                }
+            }
             if !result.entries.isEmpty || result.undoID != nil || !result.failures.isEmpty {
                 go(.task)
                 openWindow()

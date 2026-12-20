@@ -8,13 +8,6 @@ struct Tools: View {
     @State private var suffix = ""
     @State private var baseName = ""
     @State private var contents = ""
-    @State private var entryName: String?
-    @State private var editor = ""
-    @State private var archive: URL?
-    @State private var entries = [String]()
-    @State private var canEdit = false
-    @State private var original: Data?
-    @State private var openedTask: UUID?
     @FocusState private var focusedFolder: UUID?
 
     @ViewBuilder var body: some View {
@@ -272,24 +265,12 @@ struct Tools: View {
             }
         case .failed(_, let error):
             Text(SettingsModel.message(error).text).foregroundStyle(Palette.warning)
-        case .finished(let taskID, let result):
+        case .finished(_, let result):
             if result.cancelled { Text(Words.cancelled.text) }
             else if !result.failures.isEmpty { Text(Words.someFailed.format(result.failures.count)) }
             else { Text(Words.finished.text) }
-            if let url = result.archiveURL, !result.entries.isEmpty {
-                Text(url.lastPathComponent).onChange(of: taskID, initial: true) { _, token in
-                    guard openedTask != token else { return }
-                    openedTask = token
-                    entryName = nil
-                    original = nil
-                    editor = ""
-                    canEdit = false
-                    archive = url
-                    entries = result.entries
-                }
-            }
         case nil:
-            if model.state.moves.isEmpty { Text(Words.unavailable.text) }
+            if model.state.moves.isEmpty && model.archives.isEmpty { Text(Words.unavailable.text) }
         }
         if !model.state.moves.isEmpty {
             if !model.activeTools { Action(.tools) { model.go(.click) } }
@@ -306,45 +287,101 @@ struct Tools: View {
                 }
             }
         }
-        if let archive, model.activeTools {
-            Panel {
-                Row(Words.archive.text, archive.lastPathComponent) {
-                    Picker(Words.entry.text, selection: $entryName) {
-                        Text(Words.entry.text).tag(nil as String?)
-                        ForEach(entries, id: \.self) { name in Text(name).tag(Optional(name)) }
-                    }.frame(maxWidth: 240).onChange(of: entryName) { _, _ in canEdit = false }
+        if model.activeTools {
+            ForEach(model.archives) { archive in
+                ArchivePanel(model: model, draft: archive)
+            }
+        } else if !model.archives.isEmpty && model.state.moves.isEmpty {
+            Action(.tools) { model.go(.click) }
+        }
+    }
+}
+
+// Drafts are transient. Navigation and unrelated Finder messages must not
+// replace the text or original bytes used for optimistic concurrency checks.
+@MainActor
+final class ArchiveDraft: ObservableObject, Identifiable {
+    nonisolated let id = UUID()
+    let url: URL
+    @Published var entries: [String]
+    @Published var entry: String?
+    @Published var original: Data?
+    @Published var editor = ""
+    @Published var edited = false
+
+    init(url: URL, entries: [String]) {
+        self.url = url
+        self.entries = entries
+    }
+
+    func endEditing() {
+        original = nil
+        editor = ""
+        edited = false
+    }
+}
+
+private struct ArchivePanel: View {
+    @ObservedObject var model: SettingsModel
+    @ObservedObject var draft: ArchiveDraft
+    @State private var discarding = false
+
+    var body: some View {
+        Panel {
+            Row(Words.archive.text, model.displayPath(draft.url)) {
+                Picker(Words.entry.text, selection: $draft.entry) {
+                    Text(Words.entry.text).tag(nil as String?)
+                    ForEach(draft.entries, id: \.self) { name in Text(name).tag(Optional(name)) }
+                }.frame(maxWidth: 240).disabled(draft.original != nil)
+                if draft.original == nil {
+                    Action(.done) { model.archives.removeAll { $0.id == draft.id } }
                 }
-                if let name = entryName {
-                    Action(.readEntry) {
-                        model.perform {
-                            let result = try await model.backend.performFile(.readEntry(archive, name))
-                            guard self.archive == archive, entryName == name, let data = result.contents,
-                                  let text = String(data: data, encoding: .utf8) else {
-                                canEdit = false
-                                model.problem = .invalidText
-                                return
-                            }
-                            editor = text
-                            original = data
-                            canEdit = true
+            }
+            if let name = draft.entry {
+                if let original = draft.original {
+                    TextEditor(text: Binding(get: { draft.editor }, set: {
+                        draft.editor = $0
+                        draft.edited = true
+                    })).frame(minHeight: 160).accessibilityLabel(Words.entryText.text)
+                    Row(Words.replaceHint.text) {
+                        Action(draft.edited ? .discardDraft : .cancel) {
+                            if draft.edited { discarding = true } else { draft.endEditing() }
                         }
-                    }
-                    if canEdit, let original {
-                        TextEditor(text: $editor).frame(minHeight: 160).accessibilityLabel(Words.entryText.text)
-                        Row(Words.replaceHint.text) {
-                            Action(.replace) {
-                                let bytes = Data(editor.utf8)
-                                model.perform {
-                                    guard self.archive == archive, entryName == name else { throw BackendError.staleOperation }
-                                    _ = try await model.backend.performFile(.replaceEntry(archive, name, bytes,
-                                                                                       backup: true, expected: original))
-                                    canEdit = false
-                                }
-                            }
+                        .confirmationDialog(Words.confirmDiscard.format(name), isPresented: $discarding,
+                                            titleVisibility: .visible) {
+                            Button(Words.discardDraft.text, role: .destructive) { draft.endEditing() }
+                            Button(Words.cancel.text, role: .cancel) {}
                         }
+                        Action(.replace) { replace(name, original) }.disabled(!draft.edited)
                     }
+                } else {
+                    Action(.readEntry) { read(name) }
                 }
-            }.disabled(model.saving)
+            }
+        }.disabled(model.saving)
+    }
+
+    private func read(_ name: String) {
+        model.perform {
+            let result = try await model.backend.performFile(.readEntry(draft.url, name))
+            guard draft.entry == name, let data = result.contents,
+                  let text = String(data: data, encoding: .utf8) else {
+                model.problem = .invalidText
+                return
+            }
+            draft.editor = text
+            draft.original = data
+            draft.edited = false
+        }
+    }
+
+    private func replace(_ name: String, _ original: Data) {
+        let bytes = Data(draft.editor.utf8)
+        model.perform {
+            guard draft.entry == name else { throw BackendError.staleOperation }
+            _ = try await model.backend.performFile(.replaceEntry(draft.url, name, bytes,
+                                                                   backup: true, expected: original))
+            draft.endEditing()
         }
     }
 }

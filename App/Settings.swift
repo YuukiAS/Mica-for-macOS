@@ -220,7 +220,7 @@ struct Settings: View {
                 if model.saving {
                     ProgressView((model.page == .task ? Words.processing : Words.saving).text).controlSize(.small)
                 }
-                if model.page != .task, model.state.file != nil || !model.state.moves.isEmpty {
+                if model.page != .task, model.state.file != nil || !model.state.moves.isEmpty || !model.archives.isEmpty {
                     Action(.task) { model.go(.task) }
                 }
                 if model.page != .general {

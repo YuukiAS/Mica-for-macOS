@@ -74,7 +74,7 @@ struct MacFinderEffects: FinderEffects {
 private enum FileWork: Sendable {
     case create(FileTemplate, URL)
     case batch(MenuCommand, [URL])
-    case restore(FileActions.MoveReceipt)
+    case restore(FileActions.MoveReceipt, Set<URL>)
     case archive(URL, String?, Data?, Bool, Data?)
 
     func run(progress: @escaping @Sendable (Int64, Int64) -> Void) throws -> FileResult {
@@ -89,8 +89,9 @@ private enum FileWork: Sendable {
         switch self {
         case let .create(template, directory):
             result.outputs = [try FileCreator.createFile(from: template, in: directory)]
-        case let .restore(receipt):
-            finish(FileActions.restoreMovedItems(receipt, isCancelled: { Task.isCancelled }))
+        case let .restore(receipt, permitted):
+            finish(FileActions.restoreMovedItems(receipt, permitted: { permitted.contains($0) },
+                                                 isCancelled: { Task.isCancelled }))
         case let .archive(url, entry, data, backup, expected):
             result.archiveURL = url
             let archive = try ZipArchiveEditor.open(url)
@@ -104,6 +105,7 @@ private enum FileWork: Sendable {
                         let current = try ZipArchiveEditor.readEntry(named: entry, from: archive)
                         guard current == expected else { throw BackendError.changedEntry }
                     }
+                    try Task.checkCancellation()
                     try ZipArchiveEditor.replaceEntry(named: entry, with: data, in: archive, createBackup: backup)
                     result.outputs = [url]
                 } else { result.contents = try ZipArchiveEditor.readEntry(named: entry, from: archive) }
@@ -294,12 +296,16 @@ final class FinderHost: FeatureService {
             work = try archive(url, entry, data, backup, expected: expected)
         case .undoMove(let ticket):
             guard let receipt = receipts[ticket] else { throw BackendError.staleOperation }
+            var permitted = Set<URL>()
             for entry in receipt.entries {
-                try check(entry.destinationURL)
-                try check(entry.destinationURL.deletingLastPathComponent(), write: true)
-                try check(entry.sourceURL.deletingLastPathComponent(), write: true)
+                do {
+                    try check(entry.destinationURL)
+                    try check(entry.destinationURL.deletingLastPathComponent(), write: true)
+                    try check(entry.sourceURL.deletingLastPathComponent(), write: true)
+                    permitted.insert(entry.destinationURL)
+                } catch { continue }
             }
-            work = .restore(receipt)
+            work = .restore(receipt, permitted)
         case let .menu(raw, context):
             guard let token = FinderCommandToken(rawValue: raw),
                   active.menu(context, writable: true).contains(where: { $0.token == raw }) else {

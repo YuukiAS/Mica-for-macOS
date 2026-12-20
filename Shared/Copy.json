@@ -260,5 +260,7 @@
   "undoNamedMove": "撤销包含“%@”的移动",
   "recordingReady": "已允许屏幕录制，可以开始截图。",
   "lostAccess": "已失去访问权限",
-  "saving": "正在保存设置"
+  "saving": "正在保存设置",
+  "discardDraft": "放弃更改",
+  "confirmDiscard": "放弃对“%@”的更改？未保存的内容将丢失。"
 }
