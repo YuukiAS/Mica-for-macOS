@@ -344,9 +344,9 @@ This milestone covered the core prerequisites and frozen migration baselines onl
 
 The SwiftPM product MicaBackend owns the four adapters, settings lifecycle and Finder communication. MicaCore remains independent of the platform. Use the serial verification command in the integration guide. The app, signed extension, UI, actual permissions and live regression are separate milestones.
 
-## Phase 1A — unified shell, settings and permission UX (DEFERRED)
+## Phase 1A — unified shell, settings and permission UX
 
-Status: **DEFERRED until explicit user approval of the UI/Xcode phase**
+Status: [Native candidate brief ready](docs/APP.md). Explicit user launch of this brief starts app and extension development. Live migration remains in Phase 2.
 
 Goal: establish the real Mica application architecture before feature migration.
 

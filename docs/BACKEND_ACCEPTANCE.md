@@ -49,28 +49,34 @@ func enableFinder(_ backend: MicaBackend, picked: [URL]) async throws {
 
 ## 验收映射
 
-编号用于对照任务书，代码只使用业务类型。四个深色窄窗直接复用相应状态，视觉效果留待界面阶段。
+以下按 [MF-P2-R1 · U1 + I1](APP.md) 的 macOS 主画面重新索引。原离线测试运行记录不变。节点指向设计页中的原画面，交接目录中的缩略副本不重复计数。补充状态复用主流程。离线证据仅覆盖相关逻辑，界面、真实系统交互和签名身份另行验收。
 
-| 场景 | 生产调用及结果 | 离线检查 |
-| --- | --- | --- |
-| MM-001 | start / updates，安全初始值 | BackendTests 生命周期、PreferencesTests |
-| MM-002 | change.module，启停与保留设置 | BackendTests 并发、迟到回调 |
-| MM-003 | guide / recheck，缺权和撤权 | BackendTests、CaptureTests |
-| MM-004 | change.login，意愿和系统状态 | BackendTests 注册失败和重试 |
-| MM-005 | MacWheel → WheelPipeline → CtrlWheelPolicyEngine | LightTests、CtrlWheelPolicyTests，合成滚动包和二次确认 |
-| MM-006 | add / remove → AutoQuitService | LightTests、AutoQuitStateMachineTests，已运行进程、PID、窗口和时钟 |
-| MM-007 | exclude / undo，保留名单 | LightTests 排除和恢复 IINA |
-| MM-008 | change.badges → FocusDecoder、PolicyReducer、BadgeEngine | BadgeTests 范围和专注切换 |
-| MM-009 | restoreBadges，读取日志、恢复与复核 | BadgeTests、NoBadgeCore 事务与回执测试 |
-| MM-010 | feature / activeFeatures，分项就绪 | BackendTests 部分可用、子项全关 |
-| MM-011 | selectFolders / directoryAccess，监控和访问诊断 | FinderTests 批选、父子、同前缀和符号链接 |
-| MM-012 | 书签重选、移除、卷状态 | FinderTests 模拟错卷、离线和重挂 |
-| MM-013 | FinderReceiver.menu / submit → FinderHost | FinderTests 一级标题、空白处、选择、隐藏、停用和重启 |
-| MM-014 | performFile，模板、文件任务、归档和撤销 | FinderTests 临时目录创建、重名、压缩、修改归档、移动、撤销和取消 |
-| MM-015 | CutService 共享右键与键盘会话 | FinderTests 选择核对、350 ms、新复制失效，冻结测试验证标记和投递位置 |
-| MM-016 | CaptureService，单次与滚动捕获 | CaptureTests 合成扫描行、重复帧、拼接、取消、撤权 |
-| MM-017 | change.shortcut，配置冲突 | BackendTests、ClickMateCoreBaselineTests |
-| MM-018 | shutdown / start / retry / undo，保存及恢复 | BackendTests 损坏、未来版本、拒写、并发和重启 |
+| 场景 | 节点 | 接入与预期 | 现有证据与限制 |
+| --- | --- | --- | --- |
+| MM-001 四模块总览 | `15:51` | 启动与订阅，区分偏好、实际生效、缺权、部分可用与失败 | BackendTests 的生命周期和部分可用 |
+| MM-002 启用后待设置 | `15:142` | change.module，保留配置并停用相关服务，避免重复注册 | BackendTests 的并发与迟到回调 |
+| MM-003 登录启动偏好 | `16:13` | change.login 与 login，分别显示注册意愿和系统结果 | BackendTests.testLoginAndConflicts |
+| MM-004 快捷键冲突 | `16:72` | change.shortcut，Finder Cut 优先，截图保留选择并提示冲突 | BackendTests.testLoginAndConflicts |
+| MM-005 Ctrl Wheel 范围 | `16:114` | MacWheel → WheelPipeline → CtrlWheelPolicyEngine | LightTests、CtrlWheelPolicyTests 的合成事件和二次确认 |
+| MM-006 Auto Quit 空名单 | `16:154` | 新装空名单，按应用 ID 添加并开始观察已运行进程 | PreferencesTests、LightTests，空态显示待验 |
+| MM-007 应用与例外 | `16:193` | add / remove / exclude，区分移除、临时排除和恢复 | LightTests 的 IINA、计时器、PID 测试 |
+| MM-008 NoBadge 范围 | `16:234` | change.badges，按已选应用与专注模式计算范围 | BadgeTests 的范围和专注切换 |
+| MM-009 专注恢复 | `16:278` | restoreBadges 与 recoveryPending，关闭后保留待恢复入口 | BadgeTests、NoBadgeCore 日志与回执测试 |
+| MM-010 Finder 工具与剪切 | `16:317` | feature / activeFeatures，分别启停工具与剪切 | BackendTests、FinderTests |
+| MM-011 多选前说明 | `16:376` | 说明授权范围，确认后调用 selectFolders，取消保留原配置 | FinderTests 的批选，原生对话框待验 |
+| MM-012 父目录覆盖 | `16:410` | selectFolders / directoryAccess，对照授权、监控回执和可达性 | FinderTests 的父子、同前缀、符号链接 |
+| MM-013 只读目录 | `16:510` | directoryAccess / performFile，保留拷贝路径，限制新建 | FinderTests 的临时目录和模拟只读权限 |
+| MM-014 外置盘离线 | `16:602` | 卷监听、书签解析、监控回执，保留离线项 | FinderTests 的离线、重挂及错卷 |
+| MM-015 授权失效 | `16:693` | selectFolders(_:replacing:)，只换目标授权，失败保留原记录 | FinderTests 的事务式重选 |
+| MM-016 截图配置 | `16:781` | 独立录屏授权、单次与滚动捕获、输出和取消 | CaptureTests 的合成帧、拼接、取消与撤权 |
+| MM-017 授权后返回 | `16:830` | 显式 guide，返回时 recheck，按实际结果更新 | BackendTests 的模拟授权，系统返回待验 |
+| MM-018 撤权影响 | `16:870` | recheck 后停用依赖项，保留偏好与未受影响功能 | BackendTests、BadgeTests、CaptureTests |
+| MM-001A 已授权 | `17:2598` | 授权后重新读取当前状态，按稳定模块 ID 保持焦点 | BackendTests 的再检查，界面与完全磁盘访问待验 |
+| MM-015R 重新选取目录 | `17:2683` | 从失效目录发起原生重选，取消回原项 | FinderTests 的重选，焦点与取消待验 |
+| MM-015A 目录重新授权 | `17:2780` | 重新授权后更新同一目录并复核 Finder 覆盖 | FinderTests 的重选，签名扩展待验 |
+| MM-014A 重新连接外置盘 | `17:2866` | 同卷重连后刷新实际能力，异卷保持不可用 | FinderTests 的模拟卷，真盘待验 |
+
+以下回归跨越多个画面，单独保留。FinderTests 覆盖 FinderReceiver 菜单、上下文与版本、首次配置投递、文件任务和移动撤销、剪切会话及复制等待。冻结测试另查事件标记和投递位置。BackendTests 另查偏好迁移、损坏及未来版本保护、拒写、重试、撤销和重启。原任务书的六项结果仍是行为检查，独立于设计画面数量。
 
 | 结果 | 可观察证据 |
 | --- | --- |

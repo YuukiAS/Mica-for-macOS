@@ -55,9 +55,9 @@ Do not introduce:
 
 ## Current development gate
 
-Follow [the backend implementation brief](docs/BACKEND.md). SwiftPM library targets may implement and compile macOS system adapters separately from the platform-independent MicaCore. Tests must inject isolated resources and fake system effects. Keep the existing toolchain and use one build job at a time.
+The [backend brief](docs/BACKEND.md) covers the completed offline library phase. When the user explicitly launches [Phase 1A](docs/APP.md), that instruction authorizes the Xcode project, native settings UI, executable host and embedded Finder Sync targets, entitlements, local candidate builds and isolated checks described there. Until then keep the pre-UI boundary. Keep MicaCore platform independent, inject test effects before initializing production services, reuse existing tools and build one job at a time.
 
-Xcode projects, executable app or extension targets, settings UI, entitlements, live permissions, real system actions and deployment still require separate approval. Leave installed helpers and user data untouched.
+Live permissions, system changes, installation, deployment and retirement of existing helpers require separate approval. Leave user data untouched.
 
 ## Settings
 

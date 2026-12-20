@@ -1,6 +1,6 @@
 # Mica for macOS 待办
 
-[首发四模块后端任务书](docs/BACKEND.md)和[MM-001 至 018 入口及验收记录](docs/BACKEND_ACCEPTANCE.md)已分开维护。后续接入设置窗口、签名宿主与 Finder Sync，再做实机验收和部署。MM-019 至 022 保留为后续候选。
+下一步按[原生应用任务书](docs/APP.md)接入四模块、设置窗口与 Finder Sync。参见[后端任务书](docs/BACKEND.md)和[新版 U1 + I1 画面与后端入口对照](docs/BACKEND_ACCEPTANCE.md#验收映射)。首发覆盖 MM-001 至 018 及四个补充状态。MM-019 至 022 与 MT 系列保留在后续计划。实机迁移单独验收。
 
 后续桌面功能优先覆盖 Gemini 和 Notion 的 Mac 客户端。先验证整条回答一次粘贴后能否继续编辑公式，再验证已有独立公式块改色后能否同步到其他设备。Gemini App 同时规划整段对话导出和阅读时临时高亮，导出的 PDF 保留标记。各项功能独立开关、分别验收。
 
