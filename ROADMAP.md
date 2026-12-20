@@ -340,13 +340,13 @@ This milestone covered the core prerequisites and frozen migration baselines onl
 
 ## Backend integration before the app shell
 
-[Backend scope](docs/BACKEND.md) · [Integration, tests and remaining host checks](docs/BACKEND_ACCEPTANCE.md)
+[Backend scope](docs/BACKEND.md) / [Integration, tests and remaining host checks](docs/BACKEND_ACCEPTANCE.md)
 
 The SwiftPM product MicaBackend owns the four adapters, settings lifecycle and Finder communication. MicaCore remains independent of the platform. Use the serial verification command in the integration guide. The app, signed extension, UI, actual permissions and live regression are separate milestones.
 
 ## Phase 1A — unified shell, settings and permission UX
 
-Status: [Native candidate brief ready](docs/APP.md). Explicit user launch of this brief starts app and extension development. Live migration remains in Phase 2.
+Status: [Native candidate brief](docs/APP.md) and [execution and review protocol](docs/APP_REVIEW.md) are ready. Explicit user launch starts development of the host, all four modules and the embedded extension. Live migration remains in Phase 2.
 
 Goal: establish the real Mica application architecture before feature migration.
 
@@ -359,7 +359,7 @@ Work:
 5. implement persisted top-level toggles and setup-required runtime states;
 6. implement user-initiated permission/setup flows;
 7. ensure login launch never opens settings or permission prompts;
-8. create the embedded Finder Sync extension target shell and Mica App Group/entitlement plan;
+8. build and embed Finder Sync with the Mica App Group and target-specific entitlements, then verify it in isolation;
 9. establish test seams for permissions and module lifecycle;
 10. do not migrate or replace any deployed legacy app yet.
 

@@ -32,7 +32,7 @@ Keep these identities stable unless the user explicitly approves a migration:
 
 ## Architecture
 
-A real Xcode project will be required later because ClickMate needs an embedded Finder Sync extension, entitlements and App Group communication. It remains deferred during backend integration.
+The native candidate requires an Xcode project, an embedded Finder Sync extension, entitlements and App Group communication. The development gate below controls when implementation may start.
 
 The intended shape is:
 
@@ -57,7 +57,9 @@ Do not introduce:
 
 The [backend brief](docs/BACKEND.md) covers the completed offline library phase. When the user explicitly launches [Phase 1A](docs/APP.md), that instruction authorizes the Xcode project, native settings UI, executable host and embedded Finder Sync targets, entitlements, local candidate builds and isolated checks described there. Until then keep the pre-UI boundary. Keep MicaCore platform independent, inject test effects before initializing production services, reuse existing tools and build one job at a time.
 
-Live permissions, system changes, installation, deployment and retirement of existing helpers require separate approval. Leave user data untouched.
+For Phase 1A, [execution and review](docs/APP_REVIEW.md) is mandatory alongside the app brief. Only the explicitly designated GPT-6.3 Astra Ultra lead may finalize copy, edit the product, maintain the task's authorized development plugins, archive private evidence and push the app work branch. Independent reviewers are read-only and run sequentially under the same resource limits. Development plugins remain outside the product. Editing these instructions does not launch the task.
+
+Live permissions, system changes, Mica installation, deployment and retirement of existing helpers require separate approval. Leave user data untouched.
 
 ## Settings
 
@@ -78,7 +80,7 @@ The allowlist must:
 - persist across launches;
 - take effect without source-code changes.
 
-Initial/default Auto Quit candidates are:
+The fresh allowlist is empty. Migration candidates are:
 
 - Preview: `com.apple.Preview`
 - Markdown Preview: `doc.md-preview`
