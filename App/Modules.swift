@@ -370,7 +370,7 @@ struct ShortcutRow: View {
                 ForEach(choices.indices, id: \.self) { index in
                     Text(MicaBackend.shortcutLabel(choices[index])).tag(choices[index])
                 }
-            }.labelsHidden().frame(width: 132)
+            }.labelsHidden().frame(width: 132).disabled(feature == .screenshots && model.state.capture.isInProgress)
         }
     }
 }

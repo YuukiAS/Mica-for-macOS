@@ -295,10 +295,13 @@ struct Tools: View {
             if !model.activeTools { Action(.tools) { model.go(.click) } }
             Panel {
                 ForEach(model.state.moves) { move in
-                    Row(Words.movedItems.format(move.count, move.firstName)) {
+                    let source = model.displayPath(move.source)
+                    let destination = model.displayPath(move.destination)
+                    Row(Words.movedItems.format(move.count, source), destination) {
                         Action(.undoMove) { model.perform { _ = try await model.backend.performFile(.undoMove(move.id)) } }
                             .disabled(!model.activeTools || model.saving)
-                            .accessibilityLabel(Words.undoNamedMove.format(move.firstName))
+                            .accessibilityLabel(Words.undoNamedMove.format(source))
+                            .accessibilityValue(destination)
                     }
                 }
             }
@@ -341,7 +344,7 @@ struct Tools: View {
                         }
                     }
                 }
-            }
+            }.disabled(model.saving)
         }
     }
 }

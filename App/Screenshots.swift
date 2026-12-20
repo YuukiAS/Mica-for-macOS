@@ -24,7 +24,7 @@ struct Screenshots: View {
                     .disabled(!model.prefs.clickMate.screenshotSettings.savesToDesktop)
                 Toggle(Words.desktop.text, isOn: output(\.savesToDesktop))
                     .disabled(!model.prefs.clickMate.screenshotSettings.copiesToClipboard)
-            }
+            }.disabled(model.state.capture.isInProgress)
         }
         if model.state.activeFeatures.contains(.screenshots) { session }
     }

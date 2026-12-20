@@ -31,7 +31,8 @@ public enum FileUpdate: Sendable {
 public struct PendingMove: Sendable, Identifiable {
     public let id: UUID
     public let count: Int
-    public let firstName: String
+    public let source: URL
+    public let destination: URL
 }
 
 @MainActor
@@ -214,11 +215,13 @@ final class FinderHost: FeatureService {
 
     func drain() {
         dirty = true
-        guard drainTask == nil else { return }
+        // Leave incoming files unclaimed while a settings operation is in
+        // progress. Its completion schedules another drain.
+        guard drainTask == nil, current == nil, active != nil else { return }
         drainTask = Task { [weak self] in
             guard let self else { return }
             defer { self.drainTask = nil }
-            while self.dirty && !Task.isCancelled {
+            while self.dirty && !Task.isCancelled && self.current == nil {
                 self.dirty = false
                 do {
                     self.coverageChanged?(try self.channel.coverage())
@@ -258,7 +261,11 @@ final class FinderHost: FeatureService {
     private func perform(_ request: FileRequest, id: UUID, active: FinderSnapshot, session: UUID) async throws -> FileResult {
         current = id
         update?(.progress(id, completed: 0, total: 0))
-        defer { current = nil; worker = nil }
+        defer {
+            current = nil
+            worker = nil
+            if dirty { drain() }
+        }
         let resolved = folders.resolve(active.settings.folders)
         defer { resolved.opened.forEach { $0.1.close() } }
         func check(_ url: URL, write: Bool = false) throws {
@@ -363,7 +370,7 @@ final class FinderHost: FeatureService {
                 let ticket = UUID()
                 receipts[ticket] = receipt
                 pending.insert(.init(id: ticket, count: receipt.entries.count,
-                                     firstName: first.sourceURL.lastPathComponent), at: 0)
+                                     source: first.sourceURL, destination: first.destinationURL), at: 0)
                 result.undoID = ticket
             }
             movesChanged?(pending)

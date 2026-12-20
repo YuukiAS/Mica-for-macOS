@@ -39,8 +39,12 @@ private final class Volumes: FolderSystem {
 private final class Outputs: FinderEffects {
     var copied: [String] = []
     var opened: [String] = []
+    var opening: (@MainActor () async throws -> Void)?
     func copy(_ text: String) throws { copied.append(text) }
-    func open(_ urls: [URL], with bundle: String) async throws { opened.append(bundle) }
+    func open(_ urls: [URL], with bundle: String) async throws {
+        try await opening?()
+        opened.append(bundle)
+    }
     func reveal(_ urls: [URL]) throws { throw BackendError.unavailable }
     func toggleHidden() throws { throw BackendError.unavailable }
 }
@@ -327,7 +331,18 @@ final class FinderTests: XCTestCase {
         let file = try XCTUnwrap(result.outputs.first)
         XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), "ok")
         let item = FinderContext(directory: dir, selection: [file], blank: false)
+        r.effects.opening = {
+            try r.receiver.submit("command:copyPOSIXPath", from: blank, sequence: r.receiver.sequence, current: blank)
+            r.host.drain()
+            try await Task.sleep(for: .milliseconds(50))
+            XCTAssertTrue(r.effects.copied.isEmpty)
+        }
         _ = try await r.app.performFile(.menu("pinned:example.editor", item))
+        r.effects.opening = nil
+        for _ in 0..<50 where r.effects.copied.isEmpty {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertEqual(r.effects.copied, [dir.path])
         XCTAssertEqual(r.effects.opened, ["example.editor"])
         XCTAssertThrowsError(try r.receiver.submit("selection:cut", from: item,
                                                   sequence: r.receiver.sequence, current: blank))
@@ -383,6 +398,8 @@ final class FinderTests: XCTestCase {
         XCTAssertTrue(refreshed)
         XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
         let ticket = try XCTUnwrap(move.undoID)
+        XCTAssertEqual(r.app.state.moves.first?.source, file)
+        XCTAssertEqual(r.app.state.moves.first?.destination, move.outputs.first)
         _ = try await r.app.performFile(.menu("command:copyPOSIXPath", blank))
         XCTAssertEqual(r.app.state.moves.map(\.id), [ticket])
         try await r.app.send(.change(.feature(.finderCut, false)))

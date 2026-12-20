@@ -23,6 +23,13 @@ struct CapturePartialOutput: Error { let saved: URL }
 
 public enum CaptureState: Equatable, Sendable {
     case partial(URL), preview(UUID), idle, selectArea(UUID), working, scrolling(frames: Int, height: Int), saved(URL?)
+
+    public var isInProgress: Bool {
+        switch self {
+        case .idle, .saved, .partial: false
+        case .preview, .selectArea, .working, .scrolling: true
+        }
+    }
 }
 
 @MainActor

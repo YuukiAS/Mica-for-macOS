@@ -73,6 +73,11 @@ final class CaptureTests: XCTestCase {
         let area = CaptureArea(display: 1, rect: .init(x: 0, y: 0, width: 96, height: 160))
         try await app.capture(.preview(area))
         guard case .preview(let first) = app.state.capture else { return XCTFail() }
+        do {
+            try await app.send(.change(.shortcut(.screenshots, .finderCutDefault)))
+            XCTFail()
+        } catch { XCTAssertEqual(error as? BackendError, .staleOperation) }
+        XCTAssertEqual(app.state.capture, .preview(first))
         XCTAssertEqual(app.previewImage?.height, 160)
         XCTAssertTrue(io.outputs.isEmpty)
         try await app.capture(.cancel)

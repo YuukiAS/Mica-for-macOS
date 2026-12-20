@@ -251,7 +251,7 @@ enum Isolation {
                 setup.granted.remove(.accessibility)
                 model.refresh()
                 try await settle()
-                model.go(.permissions)
+                try await click(Words.checkAccess.text, in: win)
             case "015R", "015A":
                 let original = app.state.preferences
                 urls = []
@@ -287,7 +287,14 @@ enum Isolation {
                 try await app.capture(.cancel)
                 guard io.outputCount == 0 && app.previewImage == nil else { exit(38) }
             }
-            if code == "018", app.state.running.contains(.module(.ctrlWheel)) { exit(39) }
+            if code == "018" {
+                let impacted: [MicaFeatureID] = [.module(.ctrlWheel), .module(.autoQuit), .clickMate(.finderCut)]
+                guard model.page == .permissions, model.previousGrants.contains(.accessibility),
+                      app.state.preferences.modules.ctrlWheel, app.state.preferences.modules.autoQuit,
+                      app.state.preferences.clickMate.features.finderCut,
+                      impacted.allSatisfy({ app.state.missing[$0]?.contains(.accessibility) == true &&
+                                           !app.state.running.contains($0) }) else { exit(39) }
+            }
             for width in [820,700,1024] {
                 for dark in [false,true] {
                     win.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)

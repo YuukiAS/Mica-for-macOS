@@ -239,6 +239,15 @@ public final class MicaBackend {
             try await badges.restore()
         default: break
         }
+        if state.capture.isInProgress && value.modules.clickMate && value.clickMate.features.screenshots {
+            let click = value.clickMate
+            guard click.screenshotSettings == old.clickMate.screenshotSettings,
+                  click.screenshotShortcut == old.clickMate.screenshotShortcut,
+                  !click.features.finderCut || !click.finderCutShortcut.baseline.conflicts(with: click.screenshotShortcut.baseline)
+            else {
+                throw BackendError.staleOperation
+            }
+        }
         if value != old {
             state.preferences = try writer.commit(value, replacing: old)
             undo = old
