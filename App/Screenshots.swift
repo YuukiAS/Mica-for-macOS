@@ -19,9 +19,11 @@ struct Screenshots: View {
             Divider()
             ShortcutRow(model: model, feature: .screenshots)
             Divider()
-            Row(Words.output.text) {
+            Row(Words.output.text, Words.outputHint.text) {
                 Toggle(Words.clipboard.text, isOn: output(\.copiesToClipboard))
+                    .disabled(!model.prefs.clickMate.screenshotSettings.savesToDesktop)
                 Toggle(Words.desktop.text, isOn: output(\.savesToDesktop))
+                    .disabled(!model.prefs.clickMate.screenshotSettings.copiesToClipboard)
             }
         }
         if model.state.activeFeatures.contains(.screenshots) { session }
@@ -31,20 +33,21 @@ struct Screenshots: View {
         Binding(get: { model.prefs.clickMate.screenshotSettings[keyPath: path] }, set: { requested in
             var settings = model.prefs.clickMate.screenshotSettings
             settings[keyPath: path] = requested
-            if !settings.copiesToClipboard && !settings.savesToDesktop {
-                settings.copiesToClipboard = path == \.savesToDesktop
-                settings.savesToDesktop = !settings.copiesToClipboard
-            }
+            guard settings.copiesToClipboard || settings.savesToDesktop else { return }
             model.change(.output(settings))
         })
     }
 
     @ViewBuilder private var session: some View {
         switch model.state.capture {
-        case .idle, .saved:
+        case .idle, .saved, .partial:
             HStack {
                 Button(Words.single.text) { model.startSelection(false) }
                 Button(Words.scrollShot.text) { model.startSelection(true) }
+            }
+            if case .partial(let url) = model.state.capture {
+                Text(Words.partialOutput.text).foregroundStyle(Palette.warning)
+                Text(url.path).textSelection(.enabled)
             }
             if case .saved(let url) = model.state.capture {
                 Text(Words.saved.text).foregroundStyle(Palette.success)

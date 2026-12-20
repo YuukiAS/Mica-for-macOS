@@ -10,6 +10,7 @@ private final class Pixels: CaptureIO {
     var outputs: [Int] = []
     var shift = 0
     var fail = false
+    var savedBeforeFailure: URL?
 
     func register(_ shortcut: ClickMateKeyboardShortcut, invoke: @escaping Callback) throws -> Cancel {
         hotkey = invoke
@@ -36,12 +37,32 @@ private final class Pixels: CaptureIO {
 
     func output(_ image: CGImage, settings: ClickMateScreenshotSettings) throws -> URL? {
         outputs.append(image.height)
+        if let savedBeforeFailure { throw CapturePartialOutput(saved: savedBeforeFailure) }
         return nil
     }
 }
 
 @MainActor
 final class CaptureTests: XCTestCase {
+    func testPartialOutputConsumesPreviewTicket() async throws {
+        let io = Pixels(), setup = FakeSetup()
+        let app = makeBackend(FaultStore(), setup, shots: CaptureService(io))
+        setup.grants = [.screenRecording]
+        try await app.send(.start)
+        try await app.send(.change(.feature(.screenshots, true)))
+        try await app.send(.change(.module(.clickMate, true)))
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        io.savedBeforeFailure = file
+        try await app.capture(.preview(.init(display: 1, rect: .init(x: 0, y: 0, width: 96, height: 160))))
+        guard case .preview(let ticket) = app.state.capture else { return XCTFail() }
+        try await app.capture(.confirm(ticket))
+        XCTAssertEqual(app.state.capture, .partial(file))
+        XCTAssertNil(app.previewImage)
+        do { try await app.capture(.confirm(ticket)); XCTFail() } catch {}
+        XCTAssertEqual(io.outputs, [160])
+        try await app.send(.shutdown)
+    }
+
     func testPreviewRequiresConfirmationAndExpiresOnRevocation() async throws {
         let io = Pixels(), setup = FakeSetup()
         let app = makeBackend(FaultStore(), setup, shots: CaptureService(io))

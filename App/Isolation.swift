@@ -65,7 +65,9 @@ enum Isolation {
             guard delegate.window === win, win.isVisible else { exit(14) }
             try await settle()
             if env["MICA_INSPECT"] == "interactive" { return }
-            if env["MICA_INSPECT"] == "matrix" {
+            if env["MICA_INSPECT"] == "workflow" {
+                try await workflow(win, model)
+            } else if env["MICA_INSPECT"] == "matrix" {
                 try await matrix(win, model)
             } else {
                 let app = model.backend
@@ -92,6 +94,92 @@ enum Isolation {
     }
 
     private static func settle() async throws { try await Task.sleep(for: .milliseconds(180)) }
+
+    // Send only local NSEvents to this isolated NSWindow. No event tap,
+    // CGEvent posting, cross-process accessibility or desktop capture.
+    private static func actions(_ win: NSWindow) -> [(String, NSRect)] {
+        var result: [(String, NSRect)] = []
+        var visited = Set<ObjectIdentifier>()
+        func visit(_ item: Any, _ depth: Int) {
+            guard depth < 40, let node = item as? NSAccessibilityProtocol,
+                  visited.insert(ObjectIdentifier(node)).inserted else { return }
+            let role = node.accessibilityRole()
+            if role == .button || role == .checkBox || role?.rawValue == "AXSwitch" {
+                let label = node.accessibilityLabel() ?? node.accessibilityTitle() ?? ""
+                result.append((label, win.convertFromScreen(node.accessibilityFrame())))
+            }
+            for child in node.accessibilityChildren() ?? [] { visit(child, depth + 1) }
+        }
+        if let view = win.contentView { visit(view, 0) }
+        return result
+    }
+
+    private static func click(_ text: String, in win: NSWindow) async throws {
+        guard let rect = actions(win).first(where: { $0.0 == text })?.1, !rect.isEmpty,
+              let view = win.contentView, view.bounds.contains(rect) else {
+            print("Missing visible control", text)
+            try snapshot(win, id: "missing-control")
+            throw BackendError.unavailable
+        }
+        func mouse(_ type: NSEvent.EventType) throws -> NSEvent {
+            guard let event = NSEvent.mouseEvent(with: type, location: .init(x: rect.midX, y: rect.midY),
+                modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                windowNumber: win.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)
+            else { throw BackendError.unavailable }
+            return event
+        }
+        let press = try mouse(.leftMouseDown)
+        // AppKit tracking can consume the release synchronously.
+        NSApp.postEvent(try mouse(.leftMouseUp), atStart: true)
+        win.sendEvent(press)
+        try await settle()
+    }
+
+    private static func key(_ code: UInt16, character: String, in win: NSWindow) async throws {
+        for kind in [NSEvent.EventType.keyDown, .keyUp] {
+            guard let event = NSEvent.keyEvent(with: kind, location: .zero, modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: win.windowNumber,
+                context: nil, characters: character, charactersIgnoringModifiers: character,
+                isARepeat: false, keyCode: code) else { throw BackendError.unavailable }
+            win.sendEvent(event)
+        }
+        try await settle()
+    }
+
+    static func workflow(_ win: NSWindow, _ model: SettingsModel) async throws {
+        let id = "com.colliderli.iina"
+        for width in [700, 820, 1024] {
+            win.setFrame(NSRect(x: 60, y: 80, width: width, height: 600), display: true)
+            try await settle()
+            try snapshot(win, id: "start-\(width)")
+            try await key(48, character: "\t", in: win)
+            try snapshot(win, id: "tab-\(width)")
+            try await click(Words.list.text, in: win)
+            guard model.page == .autoQuit else { exit(41) }
+            try await click(Words.enabled.text, in: win)
+            guard model.prefs.modules.autoQuit, !model.state.running.contains(.module(.autoQuit)) else { exit(42) }
+            try await click(Words.openSettings.text, in: win)
+            guard setup.guided.last == .accessibility else { exit(43) }
+            setup.granted.insert(.accessibility)
+            model.refresh()
+            try await settle()
+            try await click(Words.addApp.text, in: win)
+            guard model.prefs.autoQuit.monitored.contains(id) else { exit(44) }
+            try await click(Words.excludeApp.format(name(id)), in: win)
+            guard model.prefs.autoQuit.excluded.contains(id) else { exit(45) }
+            try snapshot(win, id: "excluded-\(width)")
+            try await click(Words.resumeApp.format(name(id)), in: win)
+            guard model.prefs.autoQuit.monitored.contains(id) else { exit(46) }
+            try await click(Words.removeItem.format(name(id)), in: win)
+            guard model.prefs.autoQuit.allowlist.isEmpty else { exit(47) }
+            try await key(53, character: "\u{1b}", in: win)
+            guard model.page == .home else { exit(48) }
+            setup.granted.remove(.accessibility)
+            try await model.backend.send(.change(.module(.autoQuit, false)))
+            try await settle()
+            print("workflow width=\(width) clicks=7 keys=2 scrolls=0")
+        }
+    }
 
     static func matrix(_ win: NSWindow, _ model: SettingsModel) async throws {
         let scenes: [(String, Page)] = [
@@ -227,7 +315,8 @@ enum Isolation {
             let label = node.accessibilityLabel() ?? node.accessibilityTitle() ?? ""
             let text = node.accessibilityValue() as? String ?? ""
             let number = node.accessibilityValue() as? NSNumber
-            nodes.append(["role":role, "label":label, "value":number?.stringValue ?? text,
+            nodes.append(["focus": String(node.isAccessibilityFocused()), "enabled": String(node.isAccessibilityEnabled()),
+                          "role":role, "label":label, "value":number?.stringValue ?? text,
                           "frame":NSStringFromRect(win.convertFromScreen(node.accessibilityFrame()))])
             for child in node.accessibilityChildren() ?? [] { walk(child, depth: depth+1) }
         }

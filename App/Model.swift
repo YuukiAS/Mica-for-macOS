@@ -100,8 +100,15 @@ final class SettingsModel: ObservableObject {
         problem = nil
         Task {
             defer { saving = false }
+            let priorRetry = state.retryID
             do { try await operation() }
-            catch { problem = Self.message(error) }
+            catch {
+                // Keep a newly issued backend retry together with its own
+                // error. Picker and capture errors never borrow old tickets.
+                if priorRetry == backend.state.retryID || backend.state.retryID == nil {
+                    problem = Self.message(error)
+                }
+            }
             accept(backend.state)
         }
     }
@@ -239,6 +246,7 @@ final class SettingsModel: ObservableObject {
         case .staleBookmark: return .expired
         case .outsideGrant: return .noAccess
         case .readOnly: return .readOnly
+        case .changedEntry: return .changedEntry
         case .clipboard: return .clipError
         case .selection: return .selection
         case .timeout: return .timeout

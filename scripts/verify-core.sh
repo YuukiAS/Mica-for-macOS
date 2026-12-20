@@ -9,6 +9,10 @@ verify_package() {
     local name="$1" package="$2" root
     local -a args=(--package-path "$package" --jobs 1 --no-parallel -Xswiftc -j1 --disable-automatic-resolution)
     if [ "${MICA_BUILD_ROOT+x}" = x ]; then
+        if [[ "$(sysctl -n kern.memorystatus_vm_pressure_level)" != 1 ]]; then
+            echo "Memory pressure warning. Pausing before $name." >&2
+            return 75
+        fi
         case "$MICA_BUILD_ROOT" in
             /*) ;;
             *) printf 'MICA_BUILD_ROOT must be an absolute directory.\n' >&2; return 1 ;;
@@ -25,6 +29,12 @@ verify_package() {
 
 command -v rg >/dev/null || { printf 'Missing ripgrep.\n' >&2; exit 1; }
 bash scripts/check-boundary.sh
+if [[ -d Mica.xcodeproj ]]; then
+    python3 scripts/check-native.py
+    bash -n scripts/build-candidate.sh
+    bash -n scripts/check-package.sh
+    bash -n scripts/verify-app.sh
+fi
 verify_package mica .
 verify_package nobadge legacy/nobadge-core
 verify_package clickmate legacy/clickmate-core

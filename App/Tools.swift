@@ -13,6 +13,8 @@ struct Tools: View {
     @State private var archive: URL?
     @State private var entries = [String]()
     @State private var canEdit = false
+    @State private var original: Data?
+    @State private var openedTask: UUID?
     @FocusState private var focusedFolder: UUID?
 
     @ViewBuilder var body: some View {
@@ -111,9 +113,13 @@ struct Tools: View {
 
     private func detail(_ grant: FolderGrant, _ access: DirectoryAccess?) -> some View {
         let copy = access?.readable == true && model.activeTools
-        let create = access?.writable == true && model.activeTools
         let confirmation = model.state.finderCoverage
         let monitored = access?.monitored == true && access?.readable == true
+        let command = model.prefs.clickMate.finder
+        let hidden = command.hidden.contains("newFile") ||
+            (!command.templates.isEmpty && command.templates.allSatisfy { command.hidden.contains("template:" + $0.id) })
+        let creation: Words = !copy ? .unavailable : (access?.writable != true ? .notWritable :
+            (hidden ? .hiddenCommand : (monitored ? .canCreate : .pending)))
         let menu: Words = monitored ? .visible : (confirmation == nil || access?.readable != true ? .pending : .notCovered)
         return VStack(alignment: .leading, spacing: 12) {
             Panel {
@@ -125,7 +131,7 @@ struct Tools: View {
                 Divider()
                 capability(.copyPath, copy ? .canCopy : .unavailable)
                 Divider()
-                capability(.newFile, create ? .canCreate : (copy ? .notWritable : .unavailable))
+                capability(.newFile, creation)
             }
             switch access?.problem {
             case .offline: Text(Words.offlineHint.text)
@@ -192,7 +198,7 @@ struct Tools: View {
                                     model.modifyFinder {
                                         if visible { $0.hidden.remove(id) } else { $0.hidden.insert(id) }
                                     }
-                                }))
+                                })).accessibilityLabel(Words.showCommand.format(label.text))
                             Toggle(Words.topLevel.text, isOn: Binding(
                                 get: { model.prefs.clickMate.finder.topLevel.contains(id) },
                                 set: { top in
@@ -200,7 +206,7 @@ struct Tools: View {
                                         $0.topLevel.removeAll { $0 == id }
                                         if top { $0.topLevel.append(id) }
                                     }
-                                }))
+                                })).accessibilityLabel(Words.promoteCommand.format(label.text))
                         }
                         Divider()
                     }
@@ -220,10 +226,11 @@ struct Tools: View {
             }
             ForEach(model.prefs.clickMate.finder.templates, id: \.id) { value in
                 Divider()
-                Row(value.name, value.suffix) {
+                let name = value.id == "txt" && value.name == "Text File" ? Words.txt.text : value.name
+                Row(name, value.suffix) {
                     Action(.remove) {
                         model.modifyFinder { $0.templates.removeAll { $0.id == value.id } }
-                    }.accessibilityLabel(Words.removeItem.format(value.name))
+                    }.accessibilityLabel(Words.removeItem.format(name))
                 }
             }
             VStack(alignment: .leading, spacing: 10) {
@@ -265,7 +272,7 @@ struct Tools: View {
             }
         case .failed(_, let error):
             Text(SettingsModel.message(error).text).foregroundStyle(Palette.warning)
-        case .finished(_, let result):
+        case .finished(let taskID, let result):
             if result.cancelled { Text(Words.cancelled.text) }
             else if !result.failures.isEmpty { Text(Words.someFailed.format(result.failures.count)) }
             else { Text(Words.finished.text) }
@@ -273,7 +280,13 @@ struct Tools: View {
                 Action(.undoMove) { model.perform { _ = try await model.backend.performFile(.undoMove(ticket)) } }
             }
             if let url = result.archiveURL, !result.entries.isEmpty {
-                Text(url.lastPathComponent).onAppear {
+                Text(url.lastPathComponent).onChange(of: taskID, initial: true) { _, token in
+                    guard openedTask != token else { return }
+                    openedTask = token
+                    entryName = nil
+                    original = nil
+                    editor = ""
+                    canEdit = false
                     archive = url
                     entries = result.entries
                 }
@@ -292,23 +305,26 @@ struct Tools: View {
                     Action(.readEntry) {
                         model.perform {
                             let result = try await model.backend.performFile(.readEntry(archive, name))
-                            guard entryName == name, let data = result.contents,
+                            guard self.archive == archive, entryName == name, let data = result.contents,
                                   let text = String(data: data, encoding: .utf8) else {
                                 canEdit = false
                                 model.problem = .invalidText
                                 return
                             }
                             editor = text
+                            original = data
                             canEdit = true
                         }
                     }
-                    if canEdit {
+                    if canEdit, let original {
                         TextEditor(text: $editor).frame(minHeight: 160).accessibilityLabel(Words.entryText.text)
                         Row(Words.replaceHint.text) {
                             Action(.replace) {
                                 let bytes = Data(editor.utf8)
                                 model.perform {
-                                    _ = try await model.backend.performFile(.replaceEntry(archive, name, bytes, backup: true))
+                                    guard self.archive == archive, entryName == name else { throw BackendError.staleOperation }
+                                    _ = try await model.backend.performFile(.replaceEntry(archive, name, bytes,
+                                                                                       backup: true, expected: original))
                                     canEdit = false
                                 }
                             }

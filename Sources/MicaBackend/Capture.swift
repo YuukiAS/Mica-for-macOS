@@ -19,8 +19,10 @@ public enum CaptureAction: Sendable {
     case single(CaptureArea), begin(CaptureArea), append, finish, cancel
 }
 
+struct CapturePartialOutput: Error { let saved: URL }
+
 public enum CaptureState: Equatable, Sendable {
-    case preview(UUID), idle, selectArea(UUID), working, scrolling(frames: Int, height: Int), saved(URL?)
+    case partial(URL), preview(UUID), idle, selectArea(UUID), working, scrolling(frames: Int, height: Int), saved(URL?)
 }
 
 @MainActor
@@ -98,14 +100,18 @@ final class CaptureService: FeatureService {
         func validate() throws {
             guard operation == guardID, !Task.isCancelled else { throw BackendError.cancelled }
         }
+        func output(_ image: CGImage) throws -> CaptureState {
+            do { return .saved(try io.output(image, settings: settings)) }
+            catch let error as CapturePartialOutput { return .partial(error.saved) }
+        }
         switch action {
         case .cancel: break
         case .confirm(let id):
             try validate()
             guard previous == .preview(id), let image = preview else { throw BackendError.staleOperation }
-            let url = try io.output(image, settings: settings)
+            let result = try output(image)
             preview = nil
-            emit(.saved(url))
+            emit(result)
         case .preview(let selection):
             guard area == nil else { throw BackendError.staleOperation }
             let image = try await io.frame(selection)
@@ -124,7 +130,7 @@ final class CaptureService: FeatureService {
             guard area == nil else { throw BackendError.staleOperation }
             let image = try await io.frame(selection)
             try validate()
-            emit(.saved(try io.output(image, settings: settings)))
+            emit(try output(image))
         case .begin(let selection):
             guard area == nil else { throw BackendError.staleOperation }
             let image = try await io.frame(selection)
@@ -146,10 +152,10 @@ final class CaptureService: FeatureService {
             guard let stitcher else { throw BackendError.staleOperation }
             let image = try await Task.detached(priority: .utility) { try stitcher.makeImage() }.value
             try validate()
-            let url = try io.output(image, settings: settings)
+            let result = try output(image)
             self.stitcher = nil
             self.area = nil
-            emit(.saved(url))
+            emit(result)
         }
         return status
     }
@@ -203,7 +209,10 @@ struct MacCapture: CaptureIO {
         if settings.copiesToClipboard {
             let board = NSPasteboard.general
             board.clearContents()
-            guard board.setData(data as Data, forType: .png) else { throw BackendError.clipboard }
+            guard board.setData(data as Data, forType: .png) else {
+                if let saved { throw CapturePartialOutput(saved: saved) }
+                throw BackendError.clipboard
+            }
         }
         return saved
     }

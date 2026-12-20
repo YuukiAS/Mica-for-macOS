@@ -230,7 +230,7 @@ struct Settings: View {
             HStack {
                 Text(message.text).foregroundStyle(Palette.warning)
                 Spacer()
-                if let id = model.state.retryID {
+                if model.problem == nil, let id = model.state.retryID {
                     Action(.retry) { model.send(.retry(id)) }
                 } else {
                     Action(.recheck) { model.problem = nil; model.refresh() }

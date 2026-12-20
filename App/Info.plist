@@ -31,7 +31,7 @@
 	<key>NSHighResolutionCapable</key>
 	<true/>
 	<key>NSAccessibilityUsageDescription</key>
-	<string>辅助功能</string>
+	<string>用于处理已启用的滚轮缩放、窗口检查或 Finder 剪切操作。</string>
 	<key>NSScreenCaptureUsageDescription</key>
 	<string>用于截取你选择的屏幕区域。</string>
 </dict>

@@ -251,6 +251,14 @@ enum Words: String, CaseIterable {
     case commandImageDimensions
     case commandToggleHiddenFiles
 
+    case partialOutput
+    case outputHint
+    case hiddenCommand
+    case axUsage
+    case showCommand
+    case promoteCommand
+    case changedEntry
+
     private static let strings: [String: String] = {
         guard let url = Bundle.main.url(forResource: "Copy", withExtension: "json"),
               let data = try? Data(contentsOf: url),

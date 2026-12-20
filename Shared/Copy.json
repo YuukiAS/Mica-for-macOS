@@ -247,5 +247,12 @@
   "commandEditArchive": "编辑归档",
   "commandMetadata": "拷贝文件信息",
   "commandImageDimensions": "拷贝图像尺寸",
-  "commandToggleHiddenFiles": "切换隐藏文件显示状态"
+  "commandToggleHiddenFiles": "切换隐藏文件显示状态",
+  "partialOutput": "截图已保存到桌面，但未能拷贝到剪贴板。",
+  "outputHint": "请至少保留一个输出位置。",
+  "hiddenCommand": "菜单已关闭",
+  "axUsage": "用于处理已启用的滚轮缩放、窗口检查或 Finder 剪切操作。",
+  "showCommand": "显示“%@”",
+  "promoteCommand": "将“%@”放在一级菜单",
+  "changedEntry": "条目已更改。请重新读取后再编辑。"
 }

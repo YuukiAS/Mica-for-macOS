@@ -341,7 +341,26 @@ final class FinderTests: XCTestCase {
         _ = try await r.app.performFile(.replaceEntry(url, entry, Data("after".utf8), backup: true))
         let read = try await r.app.performFile(.readEntry(url, entry))
         XCTAssertEqual(read.contents, Data("after".utf8))
+        do {
+            _ = try await r.app.performFile(.replaceEntry(url, entry, Data(), backup: true,
+                                                         expected: Data("before".utf8)))
+            XCTFail()
+        } catch { XCTAssertEqual(error as? BackendError, .changedEntry) }
+        let unchanged = try await r.app.performFile(.readEntry(url, entry))
+        XCTAssertEqual(unchanged.contents, read.contents)
+        let update = r.host.update
+        var refreshed = false
+        r.host.update = { event in
+            update?(event)
+            if case .progress = event, !refreshed {
+                refreshed = true
+                do { try r.host.publish(r.app.state.preferences.clickMate) }
+                catch { XCTFail() }
+            }
+        }
         let move = try await r.app.performFile(.menu("command:moveToNewFolder", ctx))
+        r.host.update = update
+        XCTAssertTrue(refreshed)
         XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
         let ticket = try XCTUnwrap(move.undoID)
         _ = try await r.app.performFile(.undoMove(ticket))
