@@ -19,7 +19,9 @@ final class SettingsModel: ObservableObject {
     @Published var saving = false
     @Published var copied: UUID?
     @Published var diagnostics: [UUID: DirectoryAccess] = [:]
-    @Published var previousGrants: Set<MicaSetupRequirement> = []
+    @Published private(set) var previousGrants: Set<MicaSetupRequirement> = []
+    @Published private(set) var recordingConfirmed = false
+    private var waitingForRecording = false
     var openWindow: () -> Void = {}
     var startSelection: (Bool) -> Void = { _ in }
     private var observation: Task<Void, Never>?
@@ -57,6 +59,10 @@ final class SettingsModel: ObservableObject {
     }
 
     private func accept(_ value: BackendState) {
+        for need in MicaSetupRequirement.allCases where value.checked.status(for: need) == .satisfied && !previousGrants.contains(need) {
+            previousGrants.insert(need)
+        }
+        if !value.activeFeatures.contains(.screenshots) { recordingConfirmed = false }
         let refresh = state.preferences.revision != value.preferences.revision ||
             state.finderCoverage != value.finderCoverage || state.running != value.running
         state = value
@@ -75,13 +81,7 @@ final class SettingsModel: ObservableObject {
     }
 
     func diagnose() {
-        var result: [UUID: DirectoryAccess] = [:]
-        if enabledTools {
-            for grant in folders {
-                result[grant.id] = try? backend.directoryAccess(grant.directory)
-            }
-        }
-        diagnostics = result
+        diagnostics = enabledTools ? ((try? backend.directoryAccessSnapshot()) ?? [:]) : [:]
         if !folders.contains(where: { $0.id == selected }) { selected = folders.first?.id }
     }
 
@@ -124,7 +124,18 @@ final class SettingsModel: ObservableObject {
     func refresh() {
         guard state.started else { return }
         Task {
-            do { accept(try await backend.send(.recheck)); diagnose() }
+            do {
+                let snapshot = try await backend.send(.recheck)
+                accept(snapshot)
+                if snapshot.finderCoverage == nil { diagnose() }
+                if waitingForRecording {
+                    waitingForRecording = false
+                    if snapshot.activeFeatures.contains(.screenshots) {
+                        recordingConfirmed = true
+                        go(.permissions)
+                    }
+                }
+            }
             catch { problem = Self.message(error) }
         }
     }
@@ -133,7 +144,12 @@ final class SettingsModel: ObservableObject {
 
     func guide(_ need: MicaSetupRequirement) {
         if need == .folderAccess { go(folders.isEmpty ? .choose : .folders) }
-        else { send(.guide(need)) }
+        else {
+            perform { [self] in
+                try await backend.send(.guide(need))
+                waitingForRecording = need == .screenRecording
+            }
+        }
     }
 
     func modifyFinder(_ edit: (inout FinderSettings) -> Void) {

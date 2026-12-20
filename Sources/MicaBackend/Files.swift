@@ -28,6 +28,12 @@ public enum FileUpdate: Sendable {
     case failed(UUID, BackendError)
 }
 
+public struct PendingMove: Sendable, Identifiable {
+    public let id: UUID
+    public let count: Int
+    public let firstName: String
+}
+
 @MainActor
 protocol FinderEffects {
     func copy(_ text: String) throws
@@ -151,6 +157,8 @@ final class FinderHost: FeatureService {
     private var worker: Task<FileResult, Error>?
     private var current: UUID?
     private var receipts: [UUID: FileActions.MoveReceipt] = [:]
+    private var pending: [PendingMove] = []
+    var movesChanged: (([PendingMove]) -> Void)?
     private var drainTask: Task<Void, Never>?
     private var dirty = false
     private var report: (@MainActor @Sendable (ServiceEvent) -> Void)?
@@ -199,7 +207,8 @@ final class FinderHost: FeatureService {
         worker?.cancel()
         _ = await worker?.result
         await drainTask?.value
-        receipts.removeAll()
+        // Retain session undo on reconfiguration. Restoration always checks
+        // the current grants and the fingerprints of the moved items again.
         try publish(nil)
     }
 
@@ -344,13 +353,21 @@ final class FinderHost: FeatureService {
                 if FileAccessFailure(error).isPermissionDenied { throw BackendError.readOnly }
                 throw error as? BackendError ?? .fileOperation
             }
-            guard self.lifetime == session && self.active != nil else { throw BackendError.staleCommand }
-            if case .undoMove(let ticket) = request { receipts[ticket] = nil }
-            if let receipt = result.receipt {
+            // A batch may have moved some files before cancellation. Preserve
+            // the receipt even when its progress stream has already closed.
+            if case .undoMove(let ticket) = request {
+                receipts[ticket] = nil
+                pending.removeAll { $0.id == ticket }
+            }
+            if let receipt = result.receipt, let first = receipt.entries.first {
                 let ticket = UUID()
                 receipts[ticket] = receipt
+                pending.insert(.init(id: ticket, count: receipt.entries.count,
+                                     firstName: first.sourceURL.lastPathComponent), at: 0)
                 result.undoID = ticket
             }
+            movesChanged?(pending)
+            guard self.lifetime == session && self.active != nil else { throw BackendError.staleCommand }
             if let text = result.text, !task.isCancelled { try effects.copy(text) }
         }
         guard self.lifetime == session && self.active != nil else { throw BackendError.staleCommand }

@@ -254,5 +254,11 @@
   "axUsage": "用于处理已启用的滚轮缩放、窗口检查或 Finder 剪切操作。",
   "showCommand": "显示“%@”",
   "promoteCommand": "将“%@”放在一级菜单",
-  "changedEntry": "条目已更改。请重新读取后再编辑。"
+  "changedEntry": "条目已更改。请重新读取后再编辑。",
+  "groupSelection": "所选项目",
+  "movedItems": "已移动 %ld 项，其中包括“%@”",
+  "undoNamedMove": "撤销包含“%@”的移动",
+  "recordingReady": "已允许屏幕录制，可以开始截图。",
+  "lostAccess": "已失去访问权限",
+  "saving": "正在保存设置"
 }

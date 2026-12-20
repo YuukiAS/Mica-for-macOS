@@ -26,6 +26,8 @@ public struct BackendState: Sendable {
     public internal(set) var capture = CaptureState.idle
     public internal(set) var finderCoverage: FinderCoverage?
     public internal(set) var file: FileUpdate?
+    public internal(set) var moves: [PendingMove] = []
+    public internal(set) var checked = MicaSetupSnapshot()
     public internal(set) var badgeStatus = BadgeStatus()
     public internal(set) var recoveryPending = false
     public internal(set) var lastError: BackendError?
@@ -116,6 +118,10 @@ public final class MicaBackend {
     }
 
     private func connectOutputs() {
+        (services[.clickMate(.finderTools)] as? FinderHost)?.movesChanged = { [weak self] moves in
+            self?.state.moves = moves
+            self?.publish()
+        }
         (services[.clickMate(.finderTools)] as? FinderHost)?.coverageChanged = { [weak self] coverage in
             self?.state.finderCoverage = coverage
             self?.publish()
@@ -385,6 +391,7 @@ public final class MicaBackend {
             let missing = context.setup.unsatisfied(in: key.requiredSetup)
             if missing.isEmpty { wanted.insert(key) } else { state.missing[key] = missing }
         }
+        state.checked = context.setup
         for key in keys where !wanted.contains(key) || changed(key, prefs) { await stop(key) }
         for key in keys where wanted.contains(key) && applied[key] == nil {
             guard let service = services[key] else { state.failures[key] = .unavailable; continue }

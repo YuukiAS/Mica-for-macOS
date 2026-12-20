@@ -106,6 +106,9 @@ struct Modules: View {
     private var permissions: some View {
         Group {
             PageTitle(.access)
+            if model.recordingConfirmed {
+                Text(Words.recordingReady.text).foregroundStyle(Palette.success)
+            }
             if relevant.isEmpty { Text(Words.noChecks.text) }
             else { Text(Words.impact.text).foregroundStyle(Palette.muted) }
             ForEach(relevant, id: \.self) { feature in
@@ -113,13 +116,14 @@ struct Modules: View {
                 Panel {
                     ForEach(MicaSetupRequirement.allCases.filter { feature.requiredSetup.contains($0) }, id: \.self) { need in
                         let missing = model.needs(feature).contains(need)
-                        let known = model.state.running.contains(feature) || model.state.missing[feature] != nil
+                        let checked = model.state.checked.status(for: need)
+                        let lost = checked == .missing && model.previousGrants.contains(need)
                         Row(need.label.text, reason(feature, need).text) {
                             if missing {
-                                Text(Words.needsSetup.text).foregroundStyle(Palette.warning)
+                                Text((lost ? Words.lostAccess : Words.needsSetup).text).foregroundStyle(Palette.warning)
                                 Action(need == .folderAccess ? .folders : .openSettings) { model.guide(need) }
                             } else {
-                                Text((known ? Words.allowed : Words.unknown).text)
+                                Text((checked == .satisfied ? Words.allowed : Words.unknown).text)
                             }
                         }
                     }

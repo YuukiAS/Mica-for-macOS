@@ -155,6 +155,22 @@ final class Folders {
         return result
     }
 
+    func snapshot(_ settings: FinderSettings, monitored: Set<URL>) -> [UUID: DirectoryAccess] {
+        let resolved = resolve(settings.folders)
+        defer { resolved.opened.forEach { $0.1.close() } }
+        var result: [UUID: DirectoryAccess] = [:]
+        for (grant, scope) in resolved.opened {
+            result[grant.id] = access(scope.directory, scopes: [(grant, scope)], monitored: monitored)
+        }
+        for (id, issue) in resolved.issues {
+            var unavailable = DirectoryAccess()
+            unavailable.problem = issue
+            unavailable.grantID = id
+            result[id] = unavailable
+        }
+        return result
+    }
+
     func diagnose(_ url: URL, settings: FinderSettings, monitored: Set<URL>) -> DirectoryAccess {
         let resolved = resolve(settings.folders)
         defer { resolved.opened.forEach { $0.1.close() } }

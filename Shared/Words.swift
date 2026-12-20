@@ -259,6 +259,13 @@ enum Words: String, CaseIterable {
     case promoteCommand
     case changedEntry
 
+    case groupSelection
+    case movedItems
+    case undoNamedMove
+    case recordingReady
+    case lostAccess
+    case saving
+
     private static let strings: [String: String] = {
         guard let url = Bundle.main.url(forResource: "Copy", withExtension: "json"),
               let data = try? Data(contentsOf: url),
@@ -283,6 +290,7 @@ enum MicaGroup {
 
 extension Words {
     static func command(_ id: String) -> Words? {
-        Words(rawValue: "command" + id.prefix(1).uppercased() + id.dropFirst())
+        if id == "cut" { return .selectionCut }
+        return Words(rawValue: "command" + id.prefix(1).uppercased() + id.dropFirst())
     }
 }

@@ -186,7 +186,7 @@ enum Isolation {
             ("001",.home), ("002",.badges), ("003",.general), ("004",.shortcuts), ("005",.wheel),
             ("006",.autoQuit), ("007",.autoQuit), ("008",.badges), ("009",.recovery), ("010",.click),
             ("011",.choose), ("012",.folders), ("013",.folders), ("014",.folders), ("015",.folders),
-            ("016",.screenshots), ("017",.permissions), ("018",.permissions), ("001A",.home),
+            ("016",.screenshots), ("017",.screenshots), ("018",.general), ("001A",.home),
             ("015R",.folders), ("015A",.folders), ("014A",.folders)
         ]
         let only = env["MICA_SCENE"]
@@ -250,6 +250,8 @@ enum Isolation {
                 guard app.state.running.contains(.module(.ctrlWheel)) else { exit(31) }
                 setup.granted.remove(.accessibility)
                 model.refresh()
+                try await settle()
+                model.go(.permissions)
             case "015R", "015A":
                 let original = app.state.preferences
                 urls = []
@@ -279,6 +281,7 @@ enum Isolation {
                 model.copied = nil
             }
             if code == "017" {
+                guard model.page == .permissions, model.recordingConfirmed else { exit(40) }
                 try await app.capture(.preview(area))
                 guard app.previewImage != nil else { exit(37) }
                 try await app.capture(.cancel)

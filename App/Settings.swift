@@ -173,6 +173,7 @@ struct Settings: View {
                     .padding(.vertical, area.size.height < 570 ? 16 : 24)
                     .frame(maxWidth: .infinity)
                 }.id(model.page)
+                    .disabled(model.saving && model.page != .task)
             }
         }
         .font(.system(size: 13))
@@ -181,6 +182,7 @@ struct Settings: View {
         .tint(.accentColor)
         .transaction { if reduceMotion { $0.disablesAnimations = true } }
         .onExitCommand {
+            guard !model.saving else { return }
             if model.state.capture != .idle && model.page == .screenshots { model.capture(.cancel) }
             else { model.back() }
         }
@@ -215,13 +217,16 @@ struct Settings: View {
                         .padding(.leading, 84)
                 }
                 Spacer()
-                if model.page != .task, model.state.file != nil {
+                if model.saving {
+                    ProgressView((model.page == .task ? Words.processing : Words.saving).text).controlSize(.small)
+                }
+                if model.page != .task, model.state.file != nil || !model.state.moves.isEmpty {
                     Action(.task) { model.go(.task) }
                 }
                 if model.page != .general {
                     Action(.general, "slider.horizontal.3") { model.go(.general) }
                 }
-            }.padding(.horizontal, 20)
+            }.padding(.horizontal, 20).disabled(model.saving)
         }.frame(height: 49)
     }
 

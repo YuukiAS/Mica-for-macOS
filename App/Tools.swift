@@ -276,9 +276,6 @@ struct Tools: View {
             if result.cancelled { Text(Words.cancelled.text) }
             else if !result.failures.isEmpty { Text(Words.someFailed.format(result.failures.count)) }
             else { Text(Words.finished.text) }
-            if let ticket = result.undoID {
-                Action(.undoMove) { model.perform { _ = try await model.backend.performFile(.undoMove(ticket)) } }
-            }
             if let url = result.archiveURL, !result.entries.isEmpty {
                 Text(url.lastPathComponent).onChange(of: taskID, initial: true) { _, token in
                     guard openedTask != token else { return }
@@ -291,7 +288,20 @@ struct Tools: View {
                     entries = result.entries
                 }
             }
-        case nil: Text(Words.unavailable.text)
+        case nil:
+            if model.state.moves.isEmpty { Text(Words.unavailable.text) }
+        }
+        if !model.state.moves.isEmpty {
+            if !model.activeTools { Action(.tools) { model.go(.click) } }
+            Panel {
+                ForEach(model.state.moves) { move in
+                    Row(Words.movedItems.format(move.count, move.firstName)) {
+                        Action(.undoMove) { model.perform { _ = try await model.backend.performFile(.undoMove(move.id)) } }
+                            .disabled(!model.activeTools || model.saving)
+                            .accessibilityLabel(Words.undoNamedMove.format(move.firstName))
+                    }
+                }
+            }
         }
         if let archive, model.activeTools {
             Panel {

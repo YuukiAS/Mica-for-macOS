@@ -40,7 +40,7 @@ extension MicaBackend {
             badges: badges, finder: host, cut: cut, screenshots: CaptureService(MacCapture()))
     }
 
-    public static var menuCommandIDs: [String] { MenuCommand.allCases.map(\.rawValue) }
+    public static var menuCommandIDs: [String] { ["cut"] + MenuCommand.allCases.map(\.rawValue) }
 
     public static var defaultTemplates: [FinderTemplate] {
         FileTemplate.defaults.map {
@@ -85,6 +85,12 @@ extension MicaBackend {
 
     public func directoryAccess(_ url: URL) throws -> DirectoryAccess {
         try directoryAccess(url, monitored: state.finderCoverage?.monitored ?? [])
+    }
+
+    public func directoryAccessSnapshot() throws -> [UUID: DirectoryAccess] {
+        let p = state.preferences
+        guard p.modules.clickMate, p.clickMate.features.finderTools else { throw BackendError.notStarted }
+        return try host().folders.snapshot(p.clickMate.finder, monitored: state.finderCoverage?.monitored ?? [])
     }
 
     public func directoryAccess(_ url: URL, monitored: Set<URL>) throws -> DirectoryAccess {

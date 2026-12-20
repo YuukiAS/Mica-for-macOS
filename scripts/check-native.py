@@ -51,6 +51,12 @@ def lint_strings(frozen):
     require(commands, "No menu commands")
     for command in commands:
         require("command" + command[0].upper() + command[1:] in keys, command)
+    groups = set(re.findall(r"^    case (\w+)$", entries.split("enum MenuCommandGroup:")[1], re.M))
+    link = (ROOT / "Sources/MicaBackend/FinderLink.swift").read_text()
+    groups.update(re.findall(r'group: "(\w+)"', link))
+    require("selection" in groups and "selectionCut" in keys, "Cut menu")
+    for group in groups:
+        require("group" + group[0].upper() + group[1:] in keys, ("Missing native group", group))
     files = [path for d in ("App", "Shared", "Finder") for path in (ROOT / d).glob("*.swift")]
     require(len(files) >= 9, "Empty native source scope")
     for path in files:

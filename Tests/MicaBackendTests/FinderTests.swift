@@ -10,6 +10,7 @@ private final class Volumes: FolderSystem {
     var replacement = false
     var readOnly = false
     var opened = 0
+    var attempts = 0
     var rejected: URL?
 
     func grant(_ directory: URL, id: UUID) throws -> FolderGrant {
@@ -19,6 +20,7 @@ private final class Volumes: FolderSystem {
     }
 
     func open(_ grant: FolderGrant) throws -> Scope {
+        attempts += 1
         if grant.id == stale { throw BackendError.staleBookmark }
         let info = try inspect(grant.directory)
         opened += 1
@@ -106,6 +108,17 @@ private final class Rig {
 
 @MainActor
 final class FinderTests: XCTestCase {
+    func testFolderListResolvesEachBookmarkOnlyOnce() async throws {
+        let r = Rig()
+        let folders = try (0..<12).map { try r.folder(String($0)) }
+        try await r.start(folders)
+        let before = r.volumes.attempts
+        let snapshot = try r.app.directoryAccessSnapshot()
+        XCTAssertEqual(snapshot.count, folders.count)
+        XCTAssertEqual(r.volumes.attempts - before, folders.count)
+        try await r.finish()
+    }
+
     func testMissingContainerOnlyBlocksFinderTools() async throws {
         let setup = FakeSetup()
         setup.grants = [.accessibility, .finderExtension, .folderAccess]
@@ -348,6 +361,13 @@ final class FinderTests: XCTestCase {
         } catch { XCTAssertEqual(error as? BackendError, .changedEntry) }
         let unchanged = try await r.app.performFile(.readEntry(url, entry))
         XCTAssertEqual(unchanged.contents, read.contents)
+        _ = try await r.app.performFile(.replaceEntry(url, entry, Data("latest".utf8), backup: true, expected: read.contents))
+        let versions = try FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)
+            .filter { $0.pathExtension == "bak" }
+        XCTAssertEqual(versions.count, 2)
+        let saved = try versions.map { try ZipArchiveEditor.readEntry(named: entry, from: ZipArchiveEditor.open($0)) }
+        XCTAssertTrue(saved.contains(Data("before".utf8)))
+        XCTAssertTrue(saved.contains(Data("after".utf8)))
         let update = r.host.update
         var refreshed = false
         r.host.update = { event in
@@ -363,7 +383,12 @@ final class FinderTests: XCTestCase {
         XCTAssertTrue(refreshed)
         XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
         let ticket = try XCTUnwrap(move.undoID)
+        _ = try await r.app.performFile(.menu("command:copyPOSIXPath", blank))
+        XCTAssertEqual(r.app.state.moves.map(\.id), [ticket])
+        try await r.app.send(.change(.feature(.finderCut, false)))
+        XCTAssertEqual(r.app.state.moves.map(\.id), [ticket])
         _ = try await r.app.performFile(.undoMove(ticket))
+        XCTAssertTrue(r.app.state.moves.isEmpty)
         XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), "before")
         do { _ = try await r.app.performFile(.undoMove(ticket)); XCTFail() } catch {}
         let duplicate = try await r.app.performFile(.menu("command:duplicateTimestamp", ctx))
