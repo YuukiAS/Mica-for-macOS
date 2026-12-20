@@ -226,6 +226,17 @@ public final class FinderReceiver {
     }
 
     public func start() throws {
+        do {
+            try attach()
+            try reload()
+        } catch {
+            clear()
+            failure = error as? BackendError ?? .unavailable
+            throw error
+        }
+    }
+
+    private func attach() throws {
         if cancel == nil {
             cancel = try channel.watch { [weak self] in
                 do {
@@ -240,7 +251,6 @@ public final class FinderReceiver {
                 }
             }
         }
-        try reload()
     }
 
     public func stop() {
@@ -260,6 +270,7 @@ public final class FinderReceiver {
 
     public func reload() throws {
         do {
+            failure = nil
             guard let update = try channel.latest() else { clear(); return }
             guard update.version == 1 else { throw BackendError.incompatible }
             guard update.sequence >= newest else { throw BackendError.staleCommand }
@@ -280,7 +291,11 @@ public final class FinderReceiver {
             monitored = Set(scopes.map { $0.1.directory })
             monitor(monitored)
             try channel.acknowledge(.init(sequence: sequence, monitored: monitored, unavailable: Set(issues.keys)))
-        } catch { clear(); throw error }
+        } catch {
+            clear()
+            failure = error as? BackendError ?? .unavailable
+            throw error
+        }
     }
 
     public func menu(_ context: FinderContext) -> [FinderItem] {

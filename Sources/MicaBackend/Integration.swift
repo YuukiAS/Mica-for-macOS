@@ -40,6 +40,19 @@ extension MicaBackend {
             badges: badges, finder: host, cut: cut, screenshots: CaptureService(MacCapture()))
     }
 
+    public static var menuCommandIDs: [String] { MenuCommand.allCases.map(\.rawValue) }
+
+    public static var defaultTemplates: [FinderTemplate] {
+        FileTemplate.defaults.map {
+            FinderTemplate(id: $0.id, name: $0.displayName, basename: $0.defaultBasename,
+                           suffix: $0.fileExtension, contents: $0.contents)
+        }
+    }
+
+    public static func shortcutLabel(_ shortcut: ClickMateKeyboardShortcut) -> String {
+        KeyboardShortcut(keyCode: shortcut.keyCode, modifiers: .init(rawValue: shortcut.modifiers.rawValue)).displayString
+    }
+
     public static func applicationID(at bundle: URL) throws -> String {
         guard bundle.isFileURL, bundle.pathExtension == "app", let id = Bundle(url: bundle)?.bundleIdentifier,
               !id.isEmpty else { throw BackendError.invalidConfiguration }

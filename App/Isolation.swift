@@ -1,0 +1,241 @@
+#if MICA_ISOLATION
+import AppKit
+import SwiftUI
+import MicaBackend
+import MicaCore
+
+// Enabled only in the separately built inspection configuration. No system
+// service, window enumeration, live picker, TCC or cross-process event input.
+@MainActor
+enum Isolation {
+    final class Setup: SystemSetup {
+        var granted = Set<MicaSetupRequirement>()
+        var guided = [MicaSetupRequirement]()
+        var login = LoginStatus.disabled
+        func status(_ requirement: MicaSetupRequirement, preferences: MicaPreferences) -> MicaSetupStatus {
+            granted.contains(requirement) ? .satisfied : .missing
+        }
+        func guide(_ requirement: MicaSetupRequirement) throws { guided.append(requirement) }
+        func registerLogin(_ enabled: Bool) throws { login = enabled ? .registered : .disabled }
+    }
+    final class Service: BadgeService {
+        var dirty = false
+        func start(_ preferences: MicaPreferences,
+                   report: @escaping @MainActor @Sendable (ServiceEvent) -> Void) async throws {}
+        func stop() async throws {}
+        func pending() async throws -> Bool { dirty }
+        func restore() async throws { dirty = false }
+    }
+
+    static let setup = Setup()
+    static let badges = Service()
+    static let io = Inspection(root: root)
+    static let area = CaptureArea(display: 0, rect: CGRect(x: 0, y: 0, width: 240, height: 160))
+    static var urls: [URL] = []
+    static var app: (String, String)? = ("com.colliderli.iina", "IINA")
+    static func name(_ id: String) -> String { id == app?.0 ? (app?.1 ?? id) : id }
+    static let env = ProcessInfo.processInfo.environment
+    static let root: URL = {
+        guard let path = env["MICA_TEST_ROOT"], let build = env["MICA_BUILD_ROOT"],
+              build.hasPrefix("/"), path.hasPrefix(build + "/private/"), !path.contains(".."),
+              URL(fileURLWithPath: path).resolvingSymlinksInPath().path == path else {
+            fatalError("Missing isolation root")
+        }
+        return URL(fileURLWithPath: path, isDirectory: true)
+    }()
+
+    static func make() throws -> MicaBackend {
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        return try io.backend(store: FileMicaPreferencesStore(fileURL: root.appendingPathComponent("prefs.json")),
+            setup: setup, wheel: Service(), autoQuit: Service(), badges: badges)
+    }
+
+    static func run(_ delegate: ApplicationDelegate, background: Bool) async {
+        guard let model = delegate.model else { exit(10) }
+        do {
+            try await settle()
+            if background {
+                guard delegate.window == nil, setup.guided.isEmpty else { exit(11) }
+                _ = delegate.applicationShouldHandleReopen(NSApp, hasVisibleWindows: false)
+            }
+            guard let win = delegate.window, win.isVisible else { exit(12) }
+            win.performClose(nil)
+            guard !win.isVisible, model.state.started else { exit(13) }
+            _ = delegate.applicationShouldHandleReopen(NSApp, hasVisibleWindows: false)
+            guard delegate.window === win, win.isVisible else { exit(14) }
+            try await settle()
+            if env["MICA_INSPECT"] == "interactive" { return }
+            if env["MICA_INSPECT"] == "matrix" {
+                try await matrix(win, model)
+            } else {
+                let app = model.backend
+                if background {
+                    guard app.state.preferences.autoQuit.excluded.contains("com.colliderli.iina") else { exit(15) }
+                } else {
+                    try await app.send(.change(.module(.autoQuit, true)))
+                    try await app.send(.change(.add("com.colliderli.iina")))
+                    try await app.send(.change(.exclude("com.colliderli.iina", true)))
+                    guard app.state.preferences.autoQuit.monitored.isEmpty else { exit(16) }
+                }
+                try await settle()
+                try snapshot(win, id: background ? "reopen" : "manual")
+            }
+            await model.stop()
+            io.stop()
+            guard model.backend.state.running.isEmpty else { exit(17) }
+            print("ISOLATED_OK background=\(background)")
+            exit(0)
+        } catch {
+            print("ISOLATED_FAILURE \(type(of: error))")
+            exit(18)
+        }
+    }
+
+    private static func settle() async throws { try await Task.sleep(for: .milliseconds(180)) }
+
+    static func matrix(_ win: NSWindow, _ model: SettingsModel) async throws {
+        let scenes: [(String, Page)] = [
+            ("001",.home), ("002",.badges), ("003",.general), ("004",.shortcuts), ("005",.wheel),
+            ("006",.autoQuit), ("007",.autoQuit), ("008",.badges), ("009",.recovery), ("010",.click),
+            ("011",.choose), ("012",.folders), ("013",.folders), ("014",.folders), ("015",.folders),
+            ("016",.screenshots), ("017",.permissions), ("018",.permissions), ("001A",.home),
+            ("015R",.folders), ("015A",.folders), ("014A",.folders)
+        ]
+        let only = env["MICA_SCENE"]
+        let app = model.backend
+        let grants = try ["下载","文稿","工作/Annual Review/2026/十二月交付/编辑校对与多语言样张/审阅材料","设计归档","Field SSD"].map {
+            let directory = root.appendingPathComponent("Volumes/" + $0, isDirectory: true)
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            return FolderGrant(id: UUID(), directory: directory,
+                        volume: "isolated", bookmark: Data())
+        }
+        for (code, page) in scenes where only == nil || only == code {
+            setup.granted = Set(MicaSetupRequirement.allCases)
+            if ["001","002","001A"].contains(code) { setup.granted.remove(.fullDiskAccess) }
+            if code == "016" || code == "017" { setup.granted.remove(.screenRecording) }
+
+            badges.dirty = code == "009"
+            for key in MicaModuleID.allCases {
+                let enabled: Bool
+                switch key {
+                case .ctrlWheel: enabled = ["001","001A","005","018"].contains(code)
+                case .autoQuit: enabled = ["006","007","018"].contains(code)
+                case .noBadge: enabled = ["001","001A","002","008"].contains(code)
+                case .clickMate: enabled = !["002","005","006","007","008","009"].contains(code)
+                }
+                try await app.send(.change(.module(key,enabled)))
+            }
+            for feature in ClickMateFeatureID.allCases {
+                let enabled: Bool
+                switch feature {
+                case .finderTools: enabled = !["004","010","016","017","018"].contains(code)
+                case .finderCut: enabled = ["004","010","018"].contains(code)
+                case .screenshots: enabled = ["004","016","017"].contains(code)
+                }
+                try await app.send(.change(.feature(feature,enabled)))
+            }
+            try await app.send(.change(.shortcut(.screenshots,code == "004" ? .finderCutDefault : .screenshotDefault)))
+            try await app.send(.change(code == "007" ? .add("com.colliderli.iina") : .remove("com.colliderli.iina")))
+            try await app.send(.change(.badges(.init(
+                managedApplications: [.init(bundleIdentifier: "com.tencent.xinWeChat",displayName: "微信")],
+                selectedFocuses: [.init(identifier: "doNotDisturb",displayName: Words.doNotDisturb.text)]))))
+            io.failures = [grants[2].directory: .readOnly, grants[3].directory: .staleBookmark,
+                           grants[4].directory: .offline]
+            var finder = FinderSettings()
+            finder.folders = code == "011" ? [] : grants
+            try await app.send(.change(.finder(finder, revision: app.state.preferences.revision)))
+            try await app.send(.recheck)
+            try await settle()
+            model.path = []
+            model.go(page)
+            model.selected = grants[code.hasPrefix("015") ? 3 : (code.hasPrefix("014") ? 4 : (code == "013" ? 2 : 1))].id
+            switch code {
+            case "001A", "017":
+                let requirement: MicaSetupRequirement = code == "017" ? .screenRecording : .fullDiskAccess
+                let count = setup.guided.count
+                model.guide(requirement)
+                try await settle()
+                guard setup.guided.count == count + 1, setup.guided.last == requirement else { exit(30) }
+                setup.granted.insert(requirement)
+                model.refresh()
+            case "018":
+                guard app.state.running.contains(.module(.ctrlWheel)) else { exit(31) }
+                setup.granted.remove(.accessibility)
+                model.refresh()
+            case "015R", "015A":
+                let original = app.state.preferences
+                urls = []
+                model.chooseFolders(replacing: grants[3].id)
+                guard model.selected == grants[3].id, app.state.preferences == original else { exit(32) }
+                if code == "015A" {
+                    urls = [grants[3].directory]
+                    model.chooseFolders(replacing: grants[3].id)
+                }
+            case "014A":
+                guard model.diagnostics[grants[4].id]?.problem == .offline else { exit(33) }
+                io.failures.removeValue(forKey: grants[4].directory)
+                model.refresh()
+            default: break
+            }
+            try await settle()
+            model.diagnose()
+            if ["014A", "015A"].contains(code) {
+                guard let id = model.selected, let access = model.diagnostics[id],
+                      access.monitored && access.writable else { exit(34) }
+            }
+            if code == "013" {
+                guard model.diagnostics[grants[2].id]?.problem == .readOnly else { exit(35) }
+                model.copy(grants[2])
+                try await settle()
+                guard io.copied == grants[2].directory.path else { exit(36) }
+                model.copied = nil
+            }
+            if code == "017" {
+                try await app.capture(.preview(area))
+                guard app.previewImage != nil else { exit(37) }
+                try await app.capture(.cancel)
+                guard io.outputCount == 0 && app.previewImage == nil else { exit(38) }
+            }
+            if code == "018", app.state.running.contains(.module(.ctrlWheel)) { exit(39) }
+            for width in [820,700,1024] {
+                for dark in [false,true] {
+                    win.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+                    win.setFrame(NSRect(x: 60, y: 80, width: width, height: 600), display: true)
+                    try await settle()
+                    let id = "MM-\(code)-\(width)-" + (dark ? "dark" : "light")
+                    try autoreleasepool { try snapshot(win, id: id) }
+                    print(id)
+                }
+            }
+        }
+    }
+
+    static func snapshot(_ win: NSWindow, id: String) throws {
+        guard let view = win.contentView else { exit(20) }
+        view.layoutSubtreeIfNeeded()
+        win.displayIfNeeded()
+        guard let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { exit(21) }
+        view.cacheDisplay(in: view.bounds, to: bitmap)
+        guard let png = bitmap.representation(using: .png, properties: [:]) else { exit(22) }
+        try png.write(to: root.appendingPathComponent(id + ".png"))
+        var nodes: [[String: String]] = []
+        var visited = Set<ObjectIdentifier>()
+        func walk(_ value: Any, depth: Int) {
+            guard let node = value as? NSAccessibilityProtocol, depth < 40,
+                  visited.insert(ObjectIdentifier(node)).inserted else { return }
+            let role = node.accessibilityRole()?.rawValue ?? ""
+            let label = node.accessibilityLabel() ?? node.accessibilityTitle() ?? ""
+            let text = node.accessibilityValue() as? String ?? ""
+            let number = node.accessibilityValue() as? NSNumber
+            nodes.append(["role":role, "label":label, "value":number?.stringValue ?? text,
+                          "frame":NSStringFromRect(win.convertFromScreen(node.accessibilityFrame()))])
+            for child in node.accessibilityChildren() ?? [] { walk(child, depth: depth+1) }
+        }
+        walk(view,depth:0)
+        let record: [String: Any] = ["id":id, "points":NSStringFromRect(view.bounds),
+            "scale":win.backingScaleFactor,"pixels":[bitmap.pixelsWide,bitmap.pixelsHigh],"tree":nodes]
+        try JSONSerialization.data(withJSONObject: record,options:[.sortedKeys,.prettyPrinted])
+            .write(to: root.appendingPathComponent(id + ".json"))
+    }
+}
+#endif

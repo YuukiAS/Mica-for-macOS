@@ -16,6 +16,7 @@ let package = Package(
         .target(name: "MicaBackend", dependencies: [
             "MicaCore", .product(name: "NoBadgeCore", package: "nobadge-core")
         ], path: ".", exclude: [
+            "App", "Finder", "Shared", "Mica.xcodeproj",
             "Tests", "Sources/MicaCore", "legacy/ctrl-wheel", "legacy/nobadge-core",
             "legacy/clickmate-core/Tests", "legacy/clickmate-core/Package.swift",
             "legacy/clickmate-core/LICENSE", "legacy/clickmate-core/SOURCE_MANIFEST.sha256",

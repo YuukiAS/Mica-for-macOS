@@ -4,6 +4,7 @@ import MicaCore
 
 public enum FileRequest: Sendable {
     case menu(String, FinderContext)
+    case copyDirectory(UUID)
     case readEntry(URL, String)
     case replaceEntry(URL, String, Data, backup: Bool)
     case undoMove(UUID)
@@ -256,6 +257,13 @@ final class FinderHost: FeatureService {
             return .archive(url, name, data, backup)
         }
         switch request {
+        case .copyDirectory(let grantID):
+            guard let match = resolved.opened.first(where: { $0.0.id == grantID }) else {
+                throw resolved.issues[grantID] ?? BackendError.outsideGrant
+            }
+            try check(match.1.directory)
+            try effects.copy(match.1.directory.path)
+            work = nil
         case .readEntry(let url, let entry): work = try archive(url, entry, nil, false)
         case let .replaceEntry(url, entry, data, backup): work = try archive(url, entry, data, backup)
         case .undoMove(let ticket):

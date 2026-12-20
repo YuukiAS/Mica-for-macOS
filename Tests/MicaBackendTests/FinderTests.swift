@@ -134,6 +134,27 @@ final class FinderTests: XCTestCase {
         XCTAssertTrue(try channel.drain().isEmpty)
     }
 
+    func testReceiverRecoversWhenChannelInitiallyUnavailable() async throws {
+        let rig = Rig()
+        let manager = FileManager.default
+        try manager.createDirectory(at: rig.root, withIntermediateDirectories: true)
+        defer { try? manager.removeItem(at: rig.root) }
+        try Data().write(to: rig.link.directory)
+        XCTAssertThrowsError(try rig.receiver.start())
+        XCTAssertNotNil(rig.receiver.failure)
+        XCTAssertTrue(rig.monitored.isEmpty)
+        try manager.removeItem(at: rig.link.directory)
+        try rig.receiver.start()
+        defer { rig.receiver.stop() }
+        XCTAssertNil(rig.receiver.failure)
+        try await rig.start([rig.folder("Recovered")])
+        for _ in 0..<40 where rig.monitored.isEmpty {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        XCTAssertEqual(rig.monitored.count, 1)
+        try await rig.app.send(.shutdown)
+    }
+
     func testReceiverStartsBeforeFirstHostPublication() async throws {
         let r = Rig()
         let dir = try r.folder("Desktop")
@@ -167,6 +188,11 @@ final class FinderTests: XCTestCase {
         try FileManager.default.createSymbolicLink(at: link, withDestinationURL: outside)
         try await r.start([desk, docs, child, code, usb, downloads, code])
         XCTAssertEqual(r.monitored.count, 5)
+        let id = try XCTUnwrap(r.app.state.preferences.clickMate.finder.folders.first { $0.directory == code }?.id)
+        r.volumes.readOnly = true
+        _ = try await r.app.performFile(.copyDirectory(id))
+        XCTAssertEqual(r.effects.copied.last, code.path)
+        r.volumes.readOnly = false
         XCTAssertEqual(try r.link.coverage()?.monitored, r.monitored)
         for url in [desk, docs, child, usb, downloads] {
             let blank = FinderContext(directory: url, selection: [outside], blank: true)

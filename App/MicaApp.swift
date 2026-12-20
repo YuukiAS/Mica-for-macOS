@@ -1,0 +1,149 @@
+import AppKit
+import SwiftUI
+import MicaBackend
+
+@main
+@MainActor
+enum MicaApp {
+    static func main() {
+        let app = NSApplication.shared
+        let delegate = ApplicationDelegate()
+        app.delegate = delegate
+        withExtendedLifetime(delegate) { app.run() }
+    }
+}
+
+@MainActor
+final class ApplicationDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
+    private(set) var model: SettingsModel?
+    private(set) var window: NSWindow?
+    private var selecting: AreaPicker?
+    private var shuttingDown = false
+    private var manualRequest = false
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        installMenu()
+        let background = CommandLine.arguments.contains("--background")
+        do {
+            #if MICA_ISOLATION
+            let engine = try Isolation.make()
+            #else
+            let support = try FileManager.default.url(for: .applicationSupportDirectory,
+                in: .userDomainMask, appropriateFor: nil, create: false)
+                .appendingPathComponent("org.yuukias.mica.macos", isDirectory: true)
+            let engine = try MicaBackend.production(supportDirectory: support, groupContainer: MicaGroup.container)
+            #endif
+            let model = SettingsModel(engine)
+            self.model = model
+            model.openWindow = { [weak self] in self?.showSettings() }
+            model.startSelection = { [weak self] in self?.select(scroll: $0) }
+            Task {
+                await model.start()
+                if !background || manualRequest { showSettings() }
+                #if MICA_ISOLATION
+                await Isolation.run(self, background: background)
+                #endif
+            }
+        } catch {
+            if !background { showSettings() }
+        }
+    }
+
+    func applicationDidBecomeActive(_ notification: Notification) {
+        if !shuttingDown, window?.isVisible == true { model?.refresh() }
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        manualRequest = true
+        if !shuttingDown { showSettings() }
+        return false
+    }
+
+    @objc func showSettings() {
+        if window != nil { model?.refresh() }
+        if window == nil {
+            let win = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 820, height: 600),
+                styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+                backing: .buffered, defer: false)
+            win.isReleasedWhenClosed = false
+            win.title = Words.settings.text
+            win.titleVisibility = .hidden
+            win.titlebarAppearsTransparent = true
+            win.minSize = NSSize(width: 700, height: 520)
+            win.delegate = self
+            if let model {
+                let root = NSHostingView(rootView: Settings(model: model).ignoresSafeArea())
+                root.sizingOptions = []
+                win.contentView = root
+            } else {
+                win.contentView = NSHostingView(rootView: Text(Words.loadError.text).padding())
+            }
+            win.center()
+            window = win
+        }
+        window?.makeKeyAndOrderFront(nil)
+        #if !MICA_ISOLATION
+        NSApp.activate()
+        #endif
+    }
+
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard let model else { return .terminateNow }
+        if !shuttingDown {
+            shuttingDown = true
+            selecting?.dismiss()
+            Task {
+                await model.stop()
+                sender.reply(toApplicationShouldTerminate: true)
+            }
+        }
+        return .terminateLater
+    }
+
+    private func select(scroll: Bool) {
+        guard let model, selecting == nil, model.state.activeFeatures.contains(.screenshots) else { return }
+        #if MICA_ISOLATION
+        model.capture(scroll ? .begin(Isolation.area) : .preview(Isolation.area))
+        #else
+        window?.orderOut(nil)
+        let picker = AreaPicker { [weak self, weak model] area in
+            guard let self, let model else { return }
+            selecting = nil
+            Task {
+                if let area {
+                    do {
+                        try await Task.sleep(for: .milliseconds(140))
+                        try await model.backend.capture(scroll ? .begin(area) : .preview(area))
+                    } catch { model.problem = SettingsModel.message(error) }
+                } else { model.capture(.cancel) }
+                model.go(.screenshots)
+                showSettings()
+            }
+        }
+        selecting = picker
+        picker.show()
+        #endif
+    }
+
+    private func installMenu() {
+        let bar = NSMenu()
+        let app = NSMenu(title: Words.app.text)
+        let edit = NSMenu(title: Words.edit.text)
+        for menu in [app, edit] {
+            let parent = NSMenuItem()
+            bar.addItem(parent)
+            parent.submenu = menu
+        }
+        app.addItem(withTitle: Words.settings.text, action: #selector(showSettings), keyEquivalent: ",").target = self
+        app.addItem(withTitle: Words.close.text, action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        app.addItem(withTitle: Words.quit.text, action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        let items: [(Words, String, String)] = [(.editUndo, "undo:", "z"), (.editRedo, "redo:", "Z"),
+            (.editCut, "cut:", "x"), (.editCopy, "copy:", "c"), (.editPaste, "paste:", "v"), (.selectAll, "selectAll:", "a")]
+        for (label, action, key) in items {
+            edit.addItem(withTitle: label.text, action: Selector(action), keyEquivalent: key)
+        }
+        NSApp.mainMenu = bar
+    }
+}

@@ -1,0 +1,263 @@
+import AppKit
+import SwiftUI
+import MicaBackend
+import MicaCore
+import UniformTypeIdentifiers
+
+enum Page: Hashable {
+    case home, general, permissions, shortcuts, wheel, autoQuit, badges, recovery
+    case click, choose, folders, menu, screenshots, task
+}
+
+@MainActor
+final class SettingsModel: ObservableObject {
+    let backend: MicaBackend
+    @Published private(set) var state: BackendState
+    @Published var path: [Page] = []
+    @Published var selected: UUID?
+    @Published var problem: Words?
+    @Published var saving = false
+    @Published var copied: UUID?
+    @Published var diagnostics: [UUID: DirectoryAccess] = [:]
+    @Published var previousGrants: Set<MicaSetupRequirement> = []
+    var openWindow: () -> Void = {}
+    var startSelection: (Bool) -> Void = { _ in }
+    private var observation: Task<Void, Never>?
+    private var lastSelection: UUID?
+    private var lastTask: UUID?
+    private var undoFolder: (ticket: UUID, folder: UUID)?
+    var prefs: MicaPreferences { state.preferences }
+    var page: Page { path.last ?? .home }
+    var folders: [FolderGrant] { prefs.clickMate.finder.folders }
+    var current: FolderGrant? { folders.first { $0.id == selected } ?? folders.first }
+    var enabledTools: Bool { prefs.modules.clickMate && prefs.clickMate.features.finderTools }
+    var activeTools: Bool { state.activeFeatures.contains(.finderTools) }
+    var canUndoFolder: Bool { undoFolder != nil && undoFolder?.ticket == state.undoID }
+
+    init(_ backend: MicaBackend) {
+        self.backend = backend
+        state = backend.state
+    }
+
+    func start() async {
+        let updates = backend.updates()
+        observation = Task { [weak self] in
+            for await snapshot in updates {
+                guard let self, !Task.isCancelled else { break }
+                self.accept(snapshot)
+            }
+        }
+        do { accept(try await backend.send(.start)) }
+        catch { accept(backend.state) }
+    }
+
+    func stop() async {
+        observation?.cancel()
+        _ = try? await backend.send(.shutdown)
+    }
+
+    private func accept(_ value: BackendState) {
+        let refresh = state.preferences.revision != value.preferences.revision ||
+            state.finderCoverage != value.finderCoverage || state.running != value.running
+        state = value
+        if refresh { diagnose() }
+        if case let .selectArea(id) = value.capture, lastSelection != id {
+            lastSelection = id
+            startSelection(false)
+        }
+        if case let .finished(id, result) = value.file, id != lastTask {
+            lastTask = id
+            if !result.entries.isEmpty || result.undoID != nil || !result.failures.isEmpty {
+                go(.task)
+                openWindow()
+            }
+        }
+    }
+
+    func diagnose() {
+        var result: [UUID: DirectoryAccess] = [:]
+        if enabledTools {
+            for grant in folders {
+                result[grant.id] = try? backend.directoryAccess(grant.directory)
+            }
+        }
+        diagnostics = result
+        if !folders.contains(where: { $0.id == selected }) { selected = folders.first?.id }
+    }
+
+    func go(_ destination: Page) {
+        if destination == .home { path.removeAll() }
+        else if page != destination { path.append(destination) }
+    }
+
+    func back() {
+        if !path.isEmpty { path.removeLast() }
+    }
+
+    func perform(_ operation: @escaping @MainActor () async throws -> Void) {
+        guard !saving else { return }
+        saving = true
+        problem = nil
+        Task {
+            defer { saving = false }
+            do { try await operation() }
+            catch { problem = Self.message(error) }
+            accept(backend.state)
+        }
+    }
+
+    func send(_ action: BackendAction) {
+        perform { [self] in
+            let snapshot = try await backend.send(action)
+            accept(snapshot)
+            if case .recheck = action { diagnose() }
+        }
+    }
+
+    func refresh() {
+        guard state.started else { return }
+        Task {
+            do { accept(try await backend.send(.recheck)); diagnose() }
+            catch { problem = Self.message(error) }
+        }
+    }
+
+    func change(_ edit: Change) { send(.change(edit)) }
+
+    func guide(_ need: MicaSetupRequirement) {
+        if need == .folderAccess { go(folders.isEmpty ? .choose : .folders) }
+        else { send(.guide(need)) }
+    }
+
+    func modifyFinder(_ edit: (inout FinderSettings) -> Void) {
+        var value = prefs.clickMate.finder
+        edit(&value)
+        change(.finder(value, revision: prefs.revision))
+    }
+
+    func displayPath(_ url: URL) -> String {
+        #if MICA_ISOLATION
+        return String(url.path.dropFirst(Isolation.root.path.count))
+        #else
+        return url.path
+        #endif
+    }
+
+    func chooseFolders(replacing id: UUID? = nil) {
+        guard enabledTools else { return }
+        #if MICA_ISOLATION
+        let urls = Isolation.urls
+        guard !urls.isEmpty else { return }
+        #else
+        let picker = NSOpenPanel()
+        picker.canChooseDirectories = true
+        picker.canChooseFiles = false
+        picker.allowsMultipleSelection = id == nil
+        picker.prompt = (id == nil ? Words.choose : Words.renew).text
+        if let id { picker.directoryURL = folders.first { $0.id == id }?.directory.deletingLastPathComponent() }
+        guard picker.runModal() == .OK else { return }
+        let urls = picker.urls
+        #endif
+        perform { [self] in
+            try await backend.selectFolders(urls, replacing: id)
+            accept(backend.state)
+            selected = id ?? folders.first { urls.contains($0.directory) }?.id ?? current?.id
+            if page == .choose { back() }
+            go(.folders)
+        }
+    }
+
+    func removeFolder(_ id: UUID) {
+        perform { [self] in
+            try await backend.removeFolder(id)
+            if let ticket = backend.state.undoID { undoFolder = (ticket, id) }
+        }
+    }
+
+    func restoreFolder() {
+        guard let undoFolder, canUndoFolder else { return }
+        perform { [self] in
+            try await backend.send(.undo(undoFolder.ticket))
+            selected = undoFolder.folder
+            self.undoFolder = nil
+        }
+    }
+
+    func copy(_ folder: FolderGrant) {
+        copied = nil
+        perform { [self] in
+            _ = try await backend.performFile(.copyDirectory(folder.id))
+            copied = folder.id
+        }
+    }
+
+    func pickApp(_ receive: (String, String) -> Void) {
+        #if MICA_ISOLATION
+        if let app = Isolation.app { receive(app.0, app.1) }
+        #else
+        let picker = NSOpenPanel()
+        picker.allowedContentTypes = [.applicationBundle]
+        picker.directoryURL = FileManager.default.urls(for: .applicationDirectory, in: .localDomainMask).first
+        guard picker.runModal() == .OK, let url = picker.url else { return }
+        do { receive(try MicaBackend.applicationID(at: url), FileManager.default.displayName(atPath: url.path)) }
+        catch { problem = Self.message(error) }
+        #endif
+    }
+
+    func appInfo(_ id: String) -> (String, NSImage?) {
+        #if MICA_ISOLATION
+        return (Isolation.name(id), nil)
+        #else
+        guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) else { return (id,nil) }
+        return (FileManager.default.displayName(atPath: url.path), NSWorkspace.shared.icon(forFile: url.path))
+        #endif
+    }
+
+    func capture(_ action: CaptureAction) {
+        Task {
+            do { try await backend.capture(action) }
+            catch { problem = Self.message(error) }
+        }
+    }
+
+    static func message(_ error: Error) -> Words {
+        guard let e = error as? BackendError else { return .failed }
+        switch e {
+        case .corruptPreferences, .readFailed, .invalidSnapshot: return .loadError
+        case .newerSchema: return .future
+        case .saveFailed: return .saveError
+        case .staleOperation, .staleCommand: return .stale
+        case .missingContainer: return .container
+        case .notStarted, .setup: return .notReady
+        case .invalidConfiguration: return .invalid
+        case .shortcutConflict: return .conflict
+        case .registration: return .registration
+        case .recoveryPending: return .pendingRestore
+        case .incompatible: return .incompatible
+        case .offline: return .offline
+        case .wrongVolume: return .wrongVolume
+        case .staleBookmark: return .expired
+        case .outsideGrant: return .noAccess
+        case .readOnly: return .readOnly
+        case .clipboard: return .clipError
+        case .selection: return .selection
+        case .timeout: return .timeout
+        case .capture: return .captureError
+        case .cancelled: return .cancelled
+        case .fileOperation: return .fileError
+        case .unavailable: return .unavailable
+        }
+    }
+}
+
+extension MicaSetupRequirement {
+    var label: Words {
+        switch self {
+        case .accessibility: .ax
+        case .fullDiskAccess: .disk
+        case .screenRecording: .screen
+        case .folderAccess: .folderAccess
+        case .finderExtension: .finderExtension
+        }
+    }
+}
