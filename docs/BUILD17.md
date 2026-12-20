@@ -16,4 +16,8 @@ SwiftPM 直接把 `legacy/clickmate-core/Sources/ClickMateCoreBaseline` 编入 M
 | ClickMate/Services/FinderCutController.swift | Cut 将主线程事件处理、AX 文本输入保护与合成事件投递同等待逻辑分离。每次粘贴重新检查 changeCount，省去常驻剪贴板轮询 |
 | ClickMate/Services/FileTaskCenter.swift | Files 提供带 ID 的进度、取消、失败项和撤销。沿用原批处理与恢复检查，不带入窗口、HUD 或独立 Helper |
 
-未移入独立启动、自动更新、许可界面和菜单渲染。偏好导入导出界面、Finder Sync 可执行目标和截图选区、预览、标注留给宿主阶段。原版的目录覆盖反馈只作为用例来源，在用的 ClickMate 未修改。
+## Phase 1A 宿主
+
+MicaFinder 目标使用接收端、目录解析、菜单数据和 MicaCore。菜单标题从共享字典取得，提交时复核目录、选择和配置版本。宿主在同一进程里执行文件任务和剪切，保留移动撤销及带备份的 UTF-8 归档条目替换。设置窗口可配置一级菜单、隐藏命令、固定应用、自定义模板和快捷键。
+
+截图支持拖选、逐帧追加、预览、取消与确认输出。桌面写入后若剪贴板失败，界面保留已保存文件的位置。偏好导入导出、截图标注、二进制条目编辑和独立更新界面未接入。Finder 实际挂载、分发签名和登录会话事件仍需实机回归。详见[候选版验收记录](APP_ACCEPTANCE.md)。

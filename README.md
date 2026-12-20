@@ -60,7 +60,7 @@ Phase 1A0 — Pre-UI Core Foundation is complete. The repository now has a comma
 
 The Swift 6 [backend library](docs/BACKEND_ACCEPTANCE.md) adds a single settings and runtime entry point with macOS adapters. See the [ClickMate source map](docs/BUILD17.md) and [offline verification commands](docs/BACKEND_ACCEPTANCE.md#复验).
 
-No Mica app, Xcode project, UI or deployment has been created. Existing Ctrl Wheel, NoBadge and ClickMate installations remain unchanged. The [native app and Finder Sync brief](docs/APP.md) is ready for explicit user launch. [Live migration](ROADMAP.md#phase-2--controlled-mac-mini-migration) remains separate.
+Phase 1A adds the shared Mica scheme, a native settings window and an embedded Finder Sync target. The [candidate guide](docs/APP_ACCEPTANCE.md) lists build commands, test scope and outstanding checks. Existing Ctrl Wheel, NoBadge and ClickMate installations stay in place until [live migration](ROADMAP.md#phase-2--controlled-mac-mini-migration).
 
 ## Planned desktop workflows
 
