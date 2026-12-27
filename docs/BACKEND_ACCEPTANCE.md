@@ -2,6 +2,12 @@
 
 [任务书](BACKEND.md) · [核心契约](CORE_CONTRACT.md) · [build 17 移植范围](BUILD17.md)
 
+## 2026-12-28 · 专注快照替换时复查权限
+
+[PR #2](https://github.com/YuukiAS/Mica-for-macOS/pull/2) 的 `5647bae` 修复了 [PR #3](https://github.com/YuukiAS/Mica-for-macOS/pull/3) 复审发现的共用问题。模拟权限层调用与生产相同的 `DiskFocus.accessible`。临时移走 Assertions.json 后发出 `.recheck`，观察保持运行，旧角标保持不变。写回有效数据后自动恢复。通知存储不可访问时仍拒绝操作。未读取用户的通知设置。
+
+`BadgeTests` 聚焦两项修复前均失败，修复后均通过。单作业运行 `bash scripts/verify-core.sh`，MicaCore 30、MicaBackend 31、NoBadgeCore 85、ClickMate 7，共 153/153，含两项聚焦回归。
+
 ## 2026-12-28 Mac mini 复审修复
 
 [PR #2](https://github.com/YuukiAS/Mica-for-macOS/pull/2) 修复提交 `2f0c795`。在原 146 项上增加 6 项，合计 152 项通过。原有测试均保留。以下测试使用隔离目录和替身，不操作真实权限、通知偏好、键鼠或 Finder。
