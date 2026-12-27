@@ -67,6 +67,9 @@ public final class AutoQuitInspection: WindowSource {
     private var now = 0
     public private(set) var requests: [AutoQuitProcessKey] = []
     public var watching: Set<AutoQuitProcessKey> { Set(observers.keys) }
+    #if MICA_ISOLATION
+    public var timerCount: Int { timers.count }
+    #endif
     public var stopped: Bool { workspace == nil && observers.isEmpty && timers.isEmpty }
 
     public init() {}

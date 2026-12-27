@@ -58,11 +58,11 @@ enum Isolation {
     static func preflight() {
         guard let mode = env["MICA_INSPECT"],
               ["cold", "workflow", "matrix", "interactive", "review", "recovery",
-               "startupFailure", "navigation", "folders", "badges", "autoQuit", "ctrlWheel", "preferences", "writers", "screenshots", "moves", "archive"].contains(mode) else { exit(9) }
+               "startupFailure", "navigation", "folders", "badges", "autoQuit", "ctrlWheel", "preferences", "writers", "screenshots", "moves", "archive", "soak"].contains(mode) else { exit(9) }
         _ = root
         print("ISOLATED_START mode=\(mode)")
         // Bound even a modal run-loop stall to this process.
-        if mode != "interactive" { alarm(mode == "matrix" ? 180 : 45) }
+        if mode != "interactive" { alarm(mode == "soak" ? 2_040 : (mode == "matrix" ? 180 : 45)) }
     }
 
     static func closeFailureWindow(_ delegate: ApplicationDelegate) async {
@@ -99,6 +99,12 @@ enum Isolation {
             if phase == "interrupt" || phase == "disable" { setup.granted.insert(.fullDiskAccess) }
             service = try io.badgeService(seed: phase == "interrupt") { setup.granted.contains(.fullDiskAccess) }
         }
+        if env["MICA_INSPECT"] == "soak" {
+            setup.granted = [.folderAccess, .finderExtension, .accessibility, .screenRecording]
+            scrolling.allowed = true
+            return try io.backend(store: store, setup: setup, wheel: scrolling.service(),
+                                  autoQuit: windows.service(), badges: service)
+        }
         let quit = env["MICA_INSPECT"] == "autoQuit" ? windows.service() : Service()
         let wheel = env["MICA_INSPECT"] == "ctrlWheel" ? scrolling.service() : Service()
         return try io.backend(store: store, setup: setup, wheel: wheel, autoQuit: quit, badges: service)
@@ -129,7 +135,9 @@ enum Isolation {
             guard delegate.window === win, win.isVisible else { exit(14) }
             try await settle()
             if env["MICA_INSPECT"] == "interactive" { return }
-            if env["MICA_INSPECT"] == "screenshots" {
+            if env["MICA_INSPECT"] == "soak" {
+                try await soak(win, model, delegate, background: background)
+            } else if env["MICA_INSPECT"] == "screenshots" {
                 try await screenshots(win, model, delegate)
             } else if env["MICA_INSPECT"] == "writers" {
                 try await competingWriters(win, model)
@@ -175,6 +183,12 @@ enum Isolation {
             await model.stop()
             io.stop()
             guard model.backend.state.running.isEmpty else { exit(17) }
+            if env["MICA_INSPECT"] == "soak" {
+                try await settle()
+                guard model.backend.inspectionCounts == (0, 0), windows.stopped,
+                      model.backend.previewImage == nil, model.state.moves.isEmpty else { exit(72) }
+                print("soak shutdown streams=0 unfinished=0 timers=0")
+            }
             print("ISOLATED_OK background=\(background)")
             exit(0)
         } catch {
@@ -946,6 +960,185 @@ enum Isolation {
         print("badges \(phase) off peers=3")
     }
 
+    // This mode samples the same native process across idles, not a series
+    // of short-lived apps. Only the final silent recovery uses a new process.
+    private static func soak(_ win: NSWindow, _ model: SettingsModel, _ delegate: ApplicationDelegate,
+                             background: Bool) async throws {
+        let app = model.backend
+        let work = root.appendingPathComponent("Volumes/Work", isDirectory: true)
+        let manager = FileManager.default
+        let files = ["A", "B", "C"].map { work.appendingPathComponent($0 + ".txt") }
+        let player = AutoQuitProcessKey(bundleIdentifier: "example.player", processIdentifier: 41)
+        func verifyFiles() throws {
+            for file in files {
+                guard try String(contentsOf: file, encoding: .utf8) == file.lastPathComponent else { exit(61) }
+            }
+            guard !manager.fileExists(atPath: work.appendingPathComponent("New Folder").path) else { exit(62) }
+        }
+        if background {
+            try verifyFiles()
+            guard model.archives.isEmpty, model.state.moves.isEmpty, app.state.capture == .idle,
+                  app.state.running.count == 4, model.prefs.autoQuit.monitored.contains(player.bundleIdentifier),
+                  model.activeTools, setup.guided.isEmpty else { exit(63) }
+            print("soak recovered background settings=4 drafts=0 moves=0")
+            return
+        }
+        func waitUntil(_ condition: () -> Bool) async throws {
+            let limit = ContinuousClock.now + .seconds(5)
+            while !condition() {
+                guard ContinuousClock.now < limit else { throw BackendError.timeout }
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            try await settle()
+        }
+        func checkPressure() throws {
+            var value: Int32 = 0
+            var size = MemoryLayout.size(ofValue: value)
+            guard sysctlbyname("kern.memorystatus_vm_pressure_level", &value, &size, nil, 0) == 0,
+                  value == 1 else { throw BackendError.unavailable }
+        }
+        func memory() throws -> (rss: UInt64, footprint: UInt64) {
+            var info = task_vm_info_data_t()
+            var count = mach_msg_type_number_t(MemoryLayout.size(ofValue: info) / MemoryLayout<integer_t>.stride)
+            let capacity = Int(count)
+            let result = withUnsafeMutablePointer(to: &info) { pointer in
+                pointer.withMemoryRebound(to: integer_t.self, capacity: capacity) {
+                    task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count)
+                }
+            }
+            guard result == KERN_SUCCESS, info.phys_footprint > 0 else { throw BackendError.unavailable }
+            return (info.resident_size / 1024, info.phys_footprint / 1024)
+        }
+        func log(_ line: String) { FileHandle.standardOutput.write(Data((line + "\n").utf8)) }
+        func editors(_ view: NSView) -> [NSTextView] {
+            if let editor = view as? NSTextView, editor.isEditable { return [editor] }
+            return view.subviews.flatMap { editors($0) }
+        }
+
+        try await archiveWorkflow(win, model)
+        guard let long = model.archives.first, let content = win.contentView else { exit(64) }
+        let longText = long.editor
+        let copy = work.appendingPathComponent("Small.zip")
+        try manager.copyItem(at: long.url, to: copy)
+        try io.submitSelection("command:editArchive", in: work, items: [copy])
+        try await waitUntil { model.archives.count == 2 }
+        guard let short = model.archives.first, short.url == copy else { exit(65) }
+        short.entry = "Report/Notes.md"
+        try await settle()
+        try await click(Words.readEntry.text, in: win)
+        guard let editor = editors(content).first(where: { $0.string == "first version" }) else { exit(66) }
+        editor.insertText("short", replacementRange: NSRange(location: 0, length: editor.string.utf16.count))
+        try await settle()
+        for file in files { try Data(file.lastPathComponent.utf8).write(to: file, options: .withoutOverwriting) }
+        windows.window(player, open: true)
+        try await app.send(.change(.module(.autoQuit, true)))
+        try await app.send(.change(.add(player.bundleIdentifier)))
+        try await app.send(.change(.module(.ctrlWheel, true)))
+        try await app.send(.change(.feature(.screenshots, true)))
+        try await settle()
+
+        let smoke = CommandLine.arguments.last == "--soak-smoke"
+        let start = ContinuousClock.now
+        let rounds = smoke ? 2 : 32
+        var footprints: [UInt64] = []
+        var previousBatch: UUID?
+        for round in 0..<rounds {
+            let due = start + .seconds(smoke ? 0 : round * 60)
+            while ContinuousClock.now < due {
+                try checkPressure()
+                try await Task.sleep(until: min(due, ContinuousClock.now + .seconds(5)), clock: .continuous)
+            }
+            try checkPressure()
+            log("soak start round=\(round)")
+            model.go(.home)
+            try await settle()
+            try await click(Words.list.text, in: win)
+            windows.window(player, open: false)
+            windows.advance(599)
+            windows.window(player, open: true)
+            windows.advance(1)
+            guard model.page == .autoQuit, windows.watching == [player], windows.requests.isEmpty else { exit(67) }
+            for word in [Words.overview, .scope, .overview, .zoom] { try await click(word.text, in: win) }
+            guard model.page == .wheel else { exit(68) }
+            if round.isMultiple(of: 5) {
+                try await app.send(.change(.module(.ctrlWheel, false)))
+                try await app.send(.change(.module(.ctrlWheel, true)))
+                scrolling.interrupt(late: true)
+            }
+            model.go(.screenshots)
+            try await settle()
+            try await click(Words.single.text, in: win)
+            try await waitUntil { app.previewImage != nil }
+            guard case .preview(let old) = app.state.capture else { exit(69) }
+            win.performClose(nil)
+            try await waitUntil { app.state.capture == .idle }
+            guard !win.isVisible, model.state.started else { exit(70) }
+            _ = delegate.applicationShouldHandleReopen(NSApp, hasVisibleWindows: false)
+            try await settle()
+            try await click(Words.single.text, in: win)
+            try await waitUntil { app.previewImage != nil }
+            guard win.isVisible, delegate.window === win, case .preview(let next) = app.state.capture,
+                  next != old else { exit(71) }
+            do { try await app.capture(.confirm(old)); exit(73) } catch BackendError.staleOperation {}
+            guard app.state.capture == .preview(next) else { exit(74) }
+            try await click(Words.cancel.text, in: win)
+
+            // A real batch pauses after its first completed move. Exercise
+            // both cancellation and a service stop while switching pages.
+            model.go(.click)
+            try await settle()
+            try io.submitSelection("command:moveToNewFolder", in: work, items: files)
+            try await waitUntil {
+                if case .progress(_, 1, 3) = app.state.file { return true }
+                return false
+            }
+            guard case .progress(let id, 1, 3) = app.state.file else { exit(75) }
+            if let previousBatch { try app.cancelFile(previousBatch) }
+            previousBatch = id
+            if round.isMultiple(of: 2) {
+                try await click(Words.finderTools.text, in: win)
+                try await waitUntil { !model.activeTools && !model.saving }
+                guard app.state.file == nil, model.page == .click else { exit(76) }
+                try await click(Words.finderTools.text, in: win)
+                try await waitUntil { model.activeTools && !model.saving }
+                guard app.state.file == nil else { exit(77) }
+            } else {
+                try app.cancelFile(id)
+                try await waitUntil { !app.state.moves.isEmpty }
+                guard case .finished(id, let result) = app.state.file, result.cancelled else { exit(78) }
+            }
+            guard let move = app.state.moves.first, move.count == 1,
+                  !manager.fileExists(atPath: move.source.path) else { exit(79) }
+            _ = try await app.performFile(.undoMove(move.id))
+            try verifyFiles()
+            model.go(.home)
+            try await settle()
+            try await click(Words.task.text, in: win)
+            try await waitUntil { app.inspectionCounts.unfinished == 0 }
+            let visible = editors(content).map(\.string)
+            guard model.archives.count == 2, long.edited, short.edited,
+                  long.editor == longText, short.editor == "short",
+                  visible.contains(longText), visible.contains("short") else { exit(80) }
+            let counts = app.inspectionCounts
+            guard model.page == .task, model.state.running.count == 4, model.state.failures.isEmpty,
+                  model.state.moves.isEmpty, model.problem == nil, model.captureProblem == nil,
+                  counts == (0, 1), app.state.capture == .idle, app.previewImage == nil,
+                  io.outputCount == 0, io.copied == nil, windows.timerCount == 0, setup.guided.isEmpty else { exit(81) }
+            setup.checked.removeAll(keepingCapacity: true)
+            let descriptors = try manager.contentsOfDirectory(atPath: "/dev/fd").count
+            let sample = try memory()
+            let elapsed = start.duration(to: .now).components.seconds
+            log("soak sample round=\(round) elapsed=\(elapsed) rssKiB=\(sample.rss) footprintKiB=\(sample.footprint) fd=\(descriptors) streams=\(counts.streams) unfinished=\(counts.unfinished) timers=\(windows.timerCount) moves=\(model.state.moves.count) previews=0 drafts=2")
+            footprints.append(sample.footprint)
+            let recent = footprints.suffix(6)
+            if footprints.count > 6, sample.footprint > footprints[3] + 65536 ||
+                (sample.footprint > recent.first! + 16384 && zip(recent, recent.dropFirst()).allSatisfy({ $0 < $1 })) {
+                throw BackendError.unavailable
+            }
+        }
+        log("soak completed rounds=\(rounds) elapsed=\(start.duration(to: .now).components.seconds)")
+    }
+
     private static func archiveWorkflow(_ win: NSWindow, _ model: SettingsModel) async throws {
         let phase = CommandLine.arguments.last ?? ""
         let peer = phase == "peer" || phase == "delayed"
@@ -965,7 +1158,7 @@ enum Isolation {
             try Data("keep me".utf8).write(to: source.appendingPathComponent("Kept.txt"), options: .withoutOverwriting)
             try Data([255, 254, 255]).write(to: source.appendingPathComponent("Raw.bin"), options: .withoutOverwriting)
         }
-        setup.granted = [.folderAccess, .finderExtension]
+        setup.granted.formUnion([.folderAccess, .finderExtension])
         urls = [dir]
         try await settle()
         try await click(Words.enable.format(Words.click.text), in: win)
@@ -1036,6 +1229,7 @@ enum Isolation {
             exit(227)
         }
 
+        if env["MICA_INSPECT"] == "soak" { return }
         if !["700", "820"].contains(phase) {
             try await click(Words.replace.text, in: win)
             let deadline = ContinuousClock.now + .seconds(16)

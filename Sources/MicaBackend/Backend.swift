@@ -136,6 +136,14 @@ public final class MicaBackend {
                     .clickMate(.finderCut): cut, .clickMate(.screenshots): screenshots]
     }
 
+    #if MICA_ISOLATION
+    public var inspectionCounts: (unfinished: Int, streams: Int) {
+        let host = services[.clickMate(.finderTools)] as? FinderHost
+        let tasks = (host?.unfinished ?? 0) + waiting.count + (busy ? 1 : 0)
+        return (tasks, streams.count)
+    }
+    #endif
+
     private func connectOutputs() {
         (services[.clickMate(.finderTools)] as? FinderHost)?.movesChanged = { [weak self] moves in
             self?.state.moves = moves

@@ -126,6 +126,17 @@ private enum FileWork: Sendable {
             let tick: (FileActions.ItemResult) -> Void = { _ in
                 completed += 1
                 progress(completed, Int64(urls.count))
+                #if MICA_ISOLATION
+                // Pause this worker after a real move, with its undo receipt
+                // already recorded. The main actor can still stop or cancel it.
+                if command == .moveToNewFolder, completed == 1,
+                   ProcessInfo.processInfo.environment["MICA_INSPECT"] == "soak" {
+                    let deadline = ContinuousClock.now + .seconds(8)
+                    while !Task.isCancelled && ContinuousClock.now < deadline {
+                        Thread.sleep(forTimeInterval: 0.02)
+                    }
+                }
+                #endif
             }
             switch command {
             case .duplicateTimestamp:
@@ -171,6 +182,11 @@ final class FinderHost: FeatureService {
     private var worker: Task<FileResult, Error>?
     private var current: UUID?
     private var receipts: [UUID: FileActions.MoveReceipt] = [:]
+    #if MICA_ISOLATION
+    var unfinished: Int {
+        [current != nil, worker != nil, drainTask != nil].filter { $0 }.count + receipts.count
+    }
+    #endif
     private var pending: [PendingMove] = []
     var movesChanged: (([PendingMove]) -> Void)?
     private var drainTask: Task<Void, Never>?

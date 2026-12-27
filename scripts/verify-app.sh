@@ -22,7 +22,7 @@ if [[ "$#" == 0 ]]; then
 elif [[ "$1" != --review ]]; then
     [[ "$#" == 1 ]] || exit 2
     case "$1" in
-        --inspect-only|--navigation-only|--folders-only|--badges-only|--auto-quit-only|--wheel-only|--preferences-only|--writers-only|--screenshots-only|--moves-only|--archive-only|--archive-writers-only) ;;
+        --inspect-only|--navigation-only|--folders-only|--badges-only|--auto-quit-only|--wheel-only|--preferences-only|--writers-only|--screenshots-only|--moves-only|--archive-only|--archive-writers-only|--soak-only|--soak-smoke) ;;
         *) exit 2 ;;
     esac
 fi
@@ -55,6 +55,15 @@ if [[ "${1:-}" == --review ]]; then
     inspect review review "$@"
     exit
 fi
+# The 31-minute run is deliberately separate from the build and matrix.
+case "${1:-}" in
+    --soak-only|--soak-smoke)
+        inspect soak soak "${1}" | tee "$out/soak.log"
+        grep -q '^soak completed ' "$out/soak.log"
+        inspect soak soak --background
+        exit
+        ;;
+esac
 case "${1:-}" in
     ""|--inspect-only|--archive-writers-only)
         for phase in owner delayed early moved replaced inplace occupied; do
