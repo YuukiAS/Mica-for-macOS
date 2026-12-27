@@ -291,7 +291,7 @@ struct Settings: View {
         let (hint, action, page, symbol, color) = id.details
         let need = model.needs(.module(id)).first
         let recovery = id == .noBadge && model.state.recoveryPending
-        let directory = id == .clickMate && model.directoryIssue != nil && !model.folders.isEmpty
+        let directory = id == .clickMate && model.directoryIssue != nil && model.folderPage == .folders
         let current = model.status(id)
         let reason = model.state.failures[.module(id)].map(SettingsModel.message)
         let sub = need.map { Words.missing.format($0.label.text) }

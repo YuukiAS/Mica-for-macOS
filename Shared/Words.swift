@@ -19,7 +19,9 @@ enum Words: String, CaseIterable {
     case noAccess
     case folderEmpty
     case removeFolder
-    case undoFolder
+    case removeNamedFolder
+    case undoNamedFolder
+    case redoNamedFolder
     case unavailable
     case notCovered
     case waitFinder

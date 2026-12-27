@@ -64,13 +64,7 @@ struct Tools: View {
                         }
                     }
                 }
-                HStack {
-                    Action(.menuSettings, "chevron.forward") { model.go(.menu) }
-                    Spacer()
-                    if model.canUndoFolder {
-                        Action(.undoFolder) { model.restoreFolder() }
-                    }
-                }
+                Action(.menuSettings, "chevron.forward") { model.go(.menu) }
             }
         }.onChange(of: model.selected) { _, value in focusedFolder = value }
     }
@@ -92,7 +86,7 @@ struct Tools: View {
             HStack(spacing: 10) {
                 Image(systemName: "folder").foregroundStyle(Palette.action).accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(folder.directory.lastPathComponent).lineLimit(2).truncationMode(.middle)
+                    Text(model.folderTitle(folder)).fixedSize(horizontal: false, vertical: true)
                     Text(status.text).foregroundStyle(Palette.muted).font(.system(size: 12))
                 }
                 Spacer(minLength: 0)
@@ -101,6 +95,8 @@ struct Tools: View {
                                       in: RoundedRectangle(cornerRadius: 7))
                 .contentShape(Rectangle())
         }.buttonStyle(.plain).focused($focusedFolder, equals: folder.id)
+            .accessibilityLabel(Words.chooseItem.format(model.displayPath(folder.directory)))
+            .accessibilityValue(status.text)
             .accessibilityAddTraits(selected ? .isSelected : [])
             .help(model.displayPath(folder.directory))
     }
@@ -152,6 +148,7 @@ struct Tools: View {
                 }
                 Spacer()
                 Action(.removeFolder) { model.removeFolder(grant.id) }
+                    .accessibilityLabel(Words.removeNamedFolder.format(model.displayPath(grant.directory)))
             }
         }
     }

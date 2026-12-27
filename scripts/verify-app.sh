@@ -19,7 +19,7 @@ if [[ "$#" == 0 ]]; then
     bash scripts/build-candidate.sh Release unsigned
     ready
     bash scripts/build-candidate.sh Isolation unsigned
-elif [[ "$1" != --review && ( "$#" != 1 || ( "$1" != --inspect-only && "$1" != --navigation-only ) ) ]]; then
+elif [[ "$1" != --review && ( "$#" != 1 || ( "$1" != --inspect-only && "$1" != --navigation-only && "$1" != --folders-only ) ) ]]; then
     exit 2
 fi
 products="$root/xcode/DerivedData/Build/Products"
@@ -48,6 +48,11 @@ if [[ "${1:-}" == --review ]]; then
     mkdir "$out/review"
     inspect review review "$@"
     exit
+fi
+if [[ "${1:-}" != --navigation-only ]]; then
+    inspect folders folders | tee "$out/folders.log"
+    grep -q '^folders width=700 .* stale$' "$out/folders.log"
+    if [[ "${1:-}" == --folders-only ]]; then exit; fi
 fi
 for width in 700 820 1024; do
     inspect "input-$width" navigation "$width" | tee "$out/input-$width.log"

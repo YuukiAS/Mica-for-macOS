@@ -45,9 +45,16 @@ struct Modules: View {
         case .screenshots: Screenshots(model: model)
         case .home: EmptyView()
         }
-        if let undo = model.state.settingUndo, !model.canUndoFolder, model.page != .task {
-            Action(title: undo.label) { model.send(.undo(undo.id)) }
-                .fixedSize(horizontal: false, vertical: true)
+        if let undo = model.state.settingUndo, model.page != .task {
+            if let folder = model.removedFolder {
+                let verb = undo.isRedo ? Words.redoNamedFolder : Words.undoNamedFolder
+                Action(title: verb.format(folder.title)) { model.send(.undo(undo.id)) }
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityLabel(verb.format(model.displayPath(folder.directory)))
+            } else {
+                Action(title: undo.label) { model.send(.undo(undo.id)) }
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
     }
 
@@ -311,7 +318,7 @@ struct Modules: View {
                 feature(.finderTools, .folderHint)
                 if model.enabledTools {
                     HStack {
-                        Action(.folders, "chevron.forward") { model.go(model.folders.isEmpty ? .choose : .folders) }
+                        Action(.folders, "chevron.forward") { model.go(model.folderPage) }
                         Action(.menuSettings, "chevron.forward") { model.go(.menu) }
                     }.padding(.bottom, 12)
                 }

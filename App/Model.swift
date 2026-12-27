@@ -28,14 +28,14 @@ final class SettingsModel: ObservableObject {
     private var observation: Task<Void, Never>?
     private var lastSelection: UUID?
     private var lastTask: UUID?
-    private var undoFolder: (ticket: UUID, folder: UUID)?
+    private(set) var removedFolder: (id: UUID, directory: URL, title: String)?
     var prefs: MicaPreferences { state.preferences }
     var page: Page { path.last ?? .home }
     var folders: [FolderGrant] { prefs.clickMate.finder.folders }
     var current: FolderGrant? { folders.first { $0.id == selected } ?? folders.first }
     var enabledTools: Bool { prefs.modules.clickMate && prefs.clickMate.features.finderTools }
     var activeTools: Bool { state.activeFeatures.contains(.finderTools) }
-    var canUndoFolder: Bool { undoFolder != nil && undoFolder?.ticket == state.undoID }
+    var folderPage: Page { folders.isEmpty && removedFolder == nil ? .choose : .folders }
 
     init(_ backend: MicaBackend) {
         self.backend = backend
@@ -66,6 +66,7 @@ final class SettingsModel: ObservableObject {
         if !value.activeFeatures.contains(.screenshots) { recordingConfirmed = false }
         let refresh = state.preferences.revision != value.preferences.revision ||
             state.finderCoverage != value.finderCoverage || state.running != value.running
+        if state.undoID != value.undoID { trackRemoval(value) }
         state = value
         if refresh { diagnose() }
         if case let .selectArea(id) = value.capture, lastSelection != id {
@@ -160,7 +161,7 @@ final class SettingsModel: ObservableObject {
     func change(_ edit: Change) { send(.change(edit)) }
 
     func guide(_ need: MicaSetupRequirement) {
-        if need == .folderAccess { go(folders.isEmpty ? .choose : .folders) }
+        if need == .folderAccess { go(folderPage) }
         else {
             perform { [self] in
                 try await backend.send(.guide(need))
@@ -207,20 +208,45 @@ final class SettingsModel: ObservableObject {
         }
     }
 
-    func removeFolder(_ id: UUID) {
-        perform { [self] in
-            try await backend.removeFolder(id)
-            if let ticket = backend.state.undoID { undoFolder = (ticket, id) }
+    // Keep the nearest distinguishing parent(s) for names that collide.
+    // Include the most recent removal so the remaining twin stays identifiable.
+    func folderTitle(_ grant: FolderGrant, includeParent: Bool = false) -> String {
+        let parts = displayPath(grant.directory).split(separator: "/")
+        guard !parts.isEmpty else { return "/" }
+        var others = folders.filter { $0.id != grant.id }.map(\.directory)
+        if let removedFolder, removedFolder.id != grant.id { others.append(removedFolder.directory) }
+        let paths = others.map { displayPath($0).split(separator: "/") }
+        var length = min(includeParent ? 2 : 1, parts.count)
+        while length < parts.count && paths.contains(where: { $0.suffix(length) == parts.suffix(length) }) {
+            length += 1
+        }
+        return parts.suffix(length).joined(separator: "/")
+    }
+
+    // Follow the committed ticket, including retries. A fresh change or a
+    // picker cancellation must never redirect a removal to the selected row.
+    private func trackRemoval(_ value: BackendState) {
+        guard let undo = value.settingUndo, undo.target == .folders else { removedFolder = nil; return }
+        let next = value.preferences.clickMate.finder.folders
+        if undo.isRedo, let removedFolder,
+           next.contains(where: { $0.id == removedFolder.id && $0.directory == removedFolder.directory }) {
+            copied = nil
+            selected = removedFolder.id
+            if page == .choose { back(); go(.folders) }
+        } else if !undo.isRedo, next.count + 1 == folders.count,
+                  let removed = folders.first(where: { old in !next.contains { $0.id == old.id } }),
+                  folders.filter({ $0.id != removed.id }) == next {
+            if removedFolder?.id != removed.id || removedFolder?.directory != removed.directory {
+                removedFolder = (removed.id, removed.directory, folderTitle(removed, includeParent: true))
+            }
+            if copied == removed.id { copied = nil }
+        } else {
+            removedFolder = nil
         }
     }
 
-    func restoreFolder() {
-        guard let undoFolder, canUndoFolder else { return }
-        perform { [self] in
-            try await backend.send(.undo(undoFolder.ticket))
-            selected = undoFolder.folder
-            self.undoFolder = nil
-        }
+    func removeFolder(_ id: UUID) {
+        perform { [self] in try await backend.removeFolder(id) }
     }
 
     func copy(_ folder: FolderGrant) {

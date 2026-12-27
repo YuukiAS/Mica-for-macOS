@@ -51,7 +51,7 @@ enum Isolation {
     static func preflight() {
         guard let mode = env["MICA_INSPECT"],
               ["cold", "workflow", "matrix", "interactive", "review", "recovery",
-               "startupFailure", "navigation"].contains(mode) else { exit(9) }
+               "startupFailure", "navigation", "folders"].contains(mode) else { exit(9) }
         _ = root
         print("ISOLATED_START mode=\(mode)")
         // Bound even a modal run-loop stall to this process.
@@ -100,7 +100,9 @@ enum Isolation {
             guard delegate.window === win, win.isVisible else { exit(14) }
             try await settle()
             if env["MICA_INSPECT"] == "interactive" { return }
-            if env["MICA_INSPECT"] == "navigation" {
+            if env["MICA_INSPECT"] == "folders" {
+                try await folderWorkflow(win, model)
+            } else if env["MICA_INSPECT"] == "navigation" {
                 try await navigation(win, model)
             } else if env["MICA_INSPECT"] == "workflow" {
                 try await workflow(win, model)
@@ -341,6 +343,93 @@ enum Isolation {
             win.sendEvent(event)
         }
         try await settle()
+    }
+
+    private static func folderWorkflow(_ win: NSWindow, _ model: SettingsModel) async throws {
+        win.setFrame(NSRect(x: 60, y: 80, width: 700, height: 520), display: true)
+        setup.granted = [.folderAccess, .finderExtension]
+        let paths = ["Alpha/Work/Assets", "Beta/Work/Assets"]
+        urls = try paths.map { name in
+            let url = root.appendingPathComponent("Volumes/" + name, isDirectory: true)
+            try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+            return url
+        }
+        try await settle()
+        try await click(Words.enable.format(Words.click.text), in: win)
+        try await click(Words.tools.text, in: win)
+        try await click(Words.finderTools.text, in: win)
+        try await click(Words.folders.text, in: win)
+        try await click(Words.choose.text, in: win)
+        guard model.page == .folders, model.folders.count == 2 else { exit(82) }
+        let alpha = model.folders[0], beta = model.folders[1]
+        let a = model.displayPath(alpha.directory), b = model.displayPath(beta.directory)
+        let selectA = Words.chooseItem.format(a), selectB = Words.chooseItem.format(b)
+        let undoA = Words.undoNamedFolder.format(a), undoB = Words.undoNamedFolder.format(b)
+        let redoA = Words.redoNamedFolder.format(a), redoB = Words.redoNamedFolder.format(b)
+        let rows = elements(win).filter { $0.label == selectA || $0.label == selectB }
+        guard model.folders.map({ model.folderTitle($0) }) == paths,
+              Set(rows.map(\.label)) == [selectA, selectB], rows.count == 2,
+              rows.allSatisfy({ $0.value == Words.readWrite.text }) else { exit(83) }
+        try await click(selectB, in: win)
+        guard model.current == beta else { exit(84) }
+        try snapshot(win, id: "twins")
+        try await click(Words.copyPath.text, in: win)
+        guard io.copied == beta.directory.path, model.copied == beta.id else { exit(85) }
+        try await click(Words.removeNamedFolder.format(b), in: win)
+        guard let ticket = model.state.undoID, model.folders == [alpha], model.copied == nil,
+              model.folderTitle(alpha) == paths[0], model.removedFolder?.title == paths[1],
+              actions(win).contains(where: { $0.0 == undoB }) else { exit(86) }
+        try snapshot(win, id: "removed")
+
+        // Cancel in the isolated picker. Leave the original ticket untouched.
+        try await click(Words.choose.text, in: win)
+        urls = []
+        try await click(Words.choose.text, in: win)
+        guard model.page == .choose, model.state.undoID == ticket, model.folders == [alpha] else { exit(87) }
+        try await key(53, character: "\u{1b}", in: win)
+        try await click(undoB, in: win)
+        guard model.current == beta, model.folders == [alpha, beta] else { exit(88) }
+        try await click(selectA, in: win)
+        guard model.current == alpha else { exit(89) }
+        try await click(redoB, in: win)
+        guard model.folders == [alpha], model.current == alpha else { exit(90) }
+
+        // Removing the last item keeps its action both outside and inside
+        // the directory list. A later addition invalidates that redo.
+        try await click(Words.removeNamedFolder.format(a), in: win)
+        guard model.folders.isEmpty, model.current == nil,
+              actions(win).contains(where: { $0.0 == undoA }) else { exit(91) }
+        try await key(53, character: "\u{1b}", in: win)
+        guard model.page == .click, let scroll = (win as? SettingsWindow)?.pageScrollView else { exit(92) }
+        try await wheel(scroll)
+        try snapshot(win, id: "cross-page")
+        try await click(undoA, in: win)
+        guard model.page == .click, model.current == alpha else { exit(96) }
+        try await click(redoA, in: win)
+        guard model.page == .click, model.folders.isEmpty,
+              model.removedFolder?.title == paths[0] else { exit(97) }
+        try await click(Words.folders.text, in: win)
+        guard model.page == .folders, model.folders.isEmpty else { exit(93) }
+        try snapshot(win, id: "empty-reentry")
+        try await click(undoA, in: win)
+        guard let redo = model.state.undoID, model.folders == [alpha], model.current == alpha,
+              actions(win).contains(where: { $0.0 == redoA }) else { exit(94) }
+        try snapshot(win, id: "restored")
+        try await click(Words.choose.text, in: win)
+        urls = [beta.directory]
+        try await click(Words.choose.text, in: win)
+        guard model.folders.map(\.directory) == [alpha.directory, beta.directory],
+              model.state.undoID != redo, model.removedFolder == nil,
+              !actions(win).contains(where: { $0.0 == redoA || $0.0 == redoB }),
+              model.folders.allSatisfy({ FileManager.default.fileExists(atPath: $0.directory.path) }),
+              setup.guided.isEmpty else { exit(95) }
+        let saved = model.folders
+        do {
+            _ = try await model.backend.send(.undo(redo))
+            exit(98)
+        } catch BackendError.staleOperation {}
+        guard model.backend.state.preferences.clickMate.finder.folders == saved else { exit(99) }
+        print("folders width=700 twins copy cancel undo retarget redo empty cross-page reentry restore supersede stale")
     }
 
     static func workflow(_ win: NSWindow, _ model: SettingsModel) async throws {
