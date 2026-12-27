@@ -97,6 +97,18 @@ final class BadgeTests: XCTestCase {
         try await app.send(.shutdown)
     }
 
+    func testFocusAccessSeparatesMissingSnapshotFromUnavailableStore() async throws {
+        let f = try BadgeFixture()
+        defer { try? FileManager.default.removeItem(at: f.directory) }
+        let missing = f.directory.appendingPathComponent("missing.plist")
+        let focus = DiskFocus(directory: f.directory, notificationURL: f.file)
+        XCTAssertTrue(focus.accessible)
+        XCTAssertThrowsError(try focus.checkAccess()) { error in
+            XCTAssertEqual(error as? BackendError, .invalidSnapshot)
+        }
+        XCTAssertFalse(DiskFocus(directory: f.directory, notificationURL: missing).accessible)
+    }
+
     func testFocusFileReplacementPreservesSuppressionUntilValidRead() async throws {
         let f = try BadgeFixture()
         defer { try? FileManager.default.removeItem(at: f.directory) }
@@ -110,6 +122,7 @@ final class BadgeTests: XCTestCase {
         }
         try write(records)
         let focus = DiskFocus(directory: directory, notificationURL: f.file)
+        f.setup.diskReady = { focus.accessible }
         let app = makeBackend(f.store, f.setup, badges: try f.coordinator(source: focus))
         try await app.send(.start)
         try await app.send(.change(.module(.noBadge, true)))
@@ -117,6 +130,8 @@ final class BadgeTests: XCTestCase {
         try FileManager.default.removeItem(at: file)
         try await waitForEvent { app.state.lastError != nil || !app.state.running.contains(.module(.noBadge)) }
         XCTAssertEqual(app.state.lastError, .invalidSnapshot)
+        try await app.send(.recheck)
+        XCTAssertNil(app.state.missing[.module(.noBadge)])
         XCTAssertEqual(app.state.badgeStatus.active, ["work"])
         XCTAssertEqual(try f.flags(), [5, 5, 15])
         guard app.state.running.contains(.module(.noBadge)) else { return XCTFail("Watcher stopped") }

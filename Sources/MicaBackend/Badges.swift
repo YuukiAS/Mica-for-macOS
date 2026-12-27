@@ -38,7 +38,13 @@ protocol FocusSource {
 }
 
 extension FocusSource {
-    var accessible: Bool { (try? checkAccess()) != nil }
+    // A missing Focus snapshot does not revoke access to the notification
+    // store. Keep the observer alive, but still require a valid read to act.
+    var accessible: Bool {
+        do { try checkAccess(); return true }
+        catch BackendError.invalidSnapshot { return true }
+        catch { return false }
+    }
 }
 
 struct DiskFocus: FocusSource {
