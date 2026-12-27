@@ -9,5 +9,6 @@ public enum BackendError: Error, Equatable, Sendable {
     case missingContainer, notStarted, unavailable, invalidConfiguration, shortcutConflict, registration
     case setup(MicaSetupRequirement), recoveryPending, incompatible, invalidSnapshot
     case offline, wrongVolume, staleBookmark, outsideGrant, readOnly, staleCommand
-    case changedEntry, clipboard, selection, timeout, capture, captureSave, cancelled, fileOperation
+    case archiveBusy, archiveMissing, archiveChanged, changedEntry
+    case clipboard, selection, timeout, capture, captureSave, cancelled, fileOperation
 }

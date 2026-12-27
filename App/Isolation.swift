@@ -947,17 +947,24 @@ enum Isolation {
     }
 
     private static func archiveWorkflow(_ win: NSWindow, _ model: SettingsModel) async throws {
-        let narrow = CommandLine.arguments.last == "700"
+        let phase = CommandLine.arguments.last ?? ""
+        let peer = phase == "peer" || phase == "delayed"
+        let narrow = phase != "820"
         win.setFrame(NSRect(x: 60, y: 80, width: narrow ? 700 : 820, height: narrow ? 520 : 600), display: true)
         let manager = FileManager.default
-        let dir = root.appendingPathComponent("Volumes/Work", isDirectory: true)
+        // The peer has separate preferences, command channel and HOME. Only
+        // its synthetic Work directory is also selected by the owner.
+        let shared = phase == "owner" ? root.appendingPathComponent("Volumes/peer") : root
+        let dir = shared.appendingPathComponent("Volumes/Work", isDirectory: true)
         let source = dir.appendingPathComponent("Report", isDirectory: true)
         try manager.createDirectory(at: source, withIntermediateDirectories: true)
         let name = "Report/Notes.md"
         let notes = dir.appendingPathComponent(name)
-        try Data("first version".utf8).write(to: notes, options: .withoutOverwriting)
-        try Data("keep me".utf8).write(to: source.appendingPathComponent("Kept.txt"), options: .withoutOverwriting)
-        try Data([255, 254, 255]).write(to: source.appendingPathComponent("Raw.bin"), options: .withoutOverwriting)
+        if !peer {
+            try Data("first version".utf8).write(to: notes, options: .withoutOverwriting)
+            try Data("keep me".utf8).write(to: source.appendingPathComponent("Kept.txt"), options: .withoutOverwriting)
+            try Data([255, 254, 255]).write(to: source.appendingPathComponent("Raw.bin"), options: .withoutOverwriting)
+        }
         setup.granted = [.folderAccess, .finderExtension]
         urls = [dir]
         try await settle()
@@ -1008,21 +1015,70 @@ enum Isolation {
             try await settle()
             return editor
         }
-        let archive = try await submit("command:compress", item: source)
-        guard let file = archive.outputs.first, file.lastPathComponent == "Report.zip" else { exit(224) }
+        let file = dir.appendingPathComponent("Report.zip")
+        if !peer {
+            let archive = try await submit("command:compress", item: source)
+            guard archive.outputs.first == file else { exit(224) }
+        }
         let contents = try await submit("command:editArchive", item: file)
         guard model.page == .task, let draft = model.archives.first, draft.url == file,
               contents.entries.contains(name) else { exit(225) }
         try await choose(name)
         try await click(Words.readEntry.text, in: win)
         guard draft.editor == "first version" else { exit(226) }
-        let local = narrow ? (1...32).map { "local draft line \($0)" }.joined(separator: "\n") : "local draft"
+        let prefix = peer ? "peer" : "local"
+        let local = narrow ? (1...32).map { "\(prefix) draft line \($0)" }.joined(separator: "\n") : "local draft"
         let editor = try await edit(local)
         let selected = editor.selectedRange(), scroll = editor.visibleRect.minY
         try snapshot(win, id: "editing")
         guard draft.edited, draft.editor == editor.string, !narrow || scroll > 0 else {
             print("archive editor", draft.edited, draft.editor.count, editor.string.count, selected, editor.visibleRect, editor.frame)
             exit(227)
+        }
+
+        if !["700", "820"].contains(phase) {
+            try await click(Words.replace.text, in: win)
+            let deadline = ContinuousClock.now + .seconds(16)
+            while model.saving && ContinuousClock.now < deadline { try await settle() }
+            if phase == "peer" {
+                try Data().write(to: dir.appendingPathComponent("resume"), options: .withoutOverwriting)
+            }
+            try snapshot(win, id: "save-\(phase)")
+            print("writer", phase, "draft", draft.edited, "problem", draft.problem?.rawValue ?? "none")
+            guard !model.saving, setup.guided.isEmpty, io.copied == nil else { exit(241) }
+            if phase == "owner" {
+                guard !draft.edited, draft.original == nil, draft.problem == nil else { exit(242) }
+                try Data().write(to: dir.appendingPathComponent("published"), options: .withoutOverwriting)
+                return
+            }
+            let expected: Words
+            switch phase {
+            case "peer": expected = .archiveBusy
+            case "occupied": expected = .fileError
+            case "moved": expected = .archiveMissing
+            case "early", "delayed", "replaced", "inplace": expected = .archiveChanged
+            default: exit(243)
+            }
+            guard draft.problem == expected,
+                  elements(win).contains(where: { $0.label == expected.text || $0.value == expected.text }),
+                  draft.editor == local, editor.string == local, draft.edited, draft.original != nil,
+                  editor.selectedRange() == selected, abs(editor.visibleRect.minY - scroll) < 1,
+                  draft.conflicted == (expected == .archiveChanged) else { exit(244) }
+            if phase == "peer" {
+                while !manager.fileExists(atPath: dir.appendingPathComponent("published").path) {
+                    guard ContinuousClock.now < deadline else { exit(245) }
+                    try await settle()
+                }
+                try await click(Words.replace.text, in: win)
+                guard draft.problem == .changedEntry, draft.conflicted, draft.editor == local else { exit(246) }
+            }
+            if draft.conflicted {
+                try await click(Words.reloadEntry.text, in: win)
+                try await click(Words.cancel.text, in: win)
+                guard draft.edited, draft.editor == local, editor.selectedRange() == selected,
+                      abs(editor.visibleRect.minY - scroll) < 1 else { exit(247) }
+            }
+            return
         }
 
         // The other writer publishes a complete second ZIP, keeping the

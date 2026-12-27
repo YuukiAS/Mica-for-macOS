@@ -1,4 +1,5 @@
 // Adapted from YuukiAS/ClickMate ad73e615 (MIT, see legacy/clickmate-core/LICENSE).
+import Darwin
 import Foundation
 import zlib
 
@@ -37,6 +38,18 @@ enum ZipArchiveEditor {
     struct Archive {
         let url: URL
         let entries: [Entry]
+        fileprivate let source: stat
+
+        fileprivate func check(_ current: stat) throws {
+            guard (current.st_mode & S_IFMT) == S_IFREG,
+                  source.st_dev == current.st_dev, source.st_ino == current.st_ino,
+                  source.st_size == current.st_size,
+                  source.st_mtimespec.tv_sec == current.st_mtimespec.tv_sec,
+                  source.st_mtimespec.tv_nsec == current.st_mtimespec.tv_nsec,
+                  source.st_ctimespec.tv_sec == current.st_ctimespec.tv_sec,
+                  source.st_ctimespec.tv_nsec == current.st_ctimespec.tv_nsec
+            else { throw BackendError.archiveChanged }
+        }
 
         var hasSignatureFiles: Bool {
             entries.contains { entry in
@@ -62,10 +75,25 @@ enum ZipArchiveEditor {
         }
     }
 
+    private static func sourceError(_ code: Int32) -> Swift.Error {
+        switch code {
+        case ENOENT, ENOTDIR: return BackendError.archiveMissing
+        case ELOOP: return BackendError.archiveChanged
+        default: return POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO)
+        }
+    }
+
+    private static func sourceStatus(_ url: URL) throws -> stat {
+        var info = stat()
+        guard lstat(url.path, &info) == 0 else { throw sourceError(errno) }
+        return info
+    }
+
     static func open(_ url: URL) throws -> Archive {
+        let source = try sourceStatus(url)
         let data = try Data(contentsOf: url, options: .mappedIfSafe)
         let layout = try parseLayout(data)
-        return Archive(url: url, entries: layout.entries)
+        return Archive(url: url, entries: layout.entries, source: source)
     }
 
     static func readEntry(named name: String, from archive: Archive) throws -> Data {
@@ -104,11 +132,25 @@ enum ZipArchiveEditor {
         guard !replacement.isDirectory else { throw Error.corruptEntry("A directory cannot be edited.") }
         guard !replacement.isEncrypted else { throw Error.unsupported("Encrypted ZIP entries cannot be edited.") }
 
+        // Lock the source inode across the rewrite, backup and publication.
+        // A descriptor can outlive its original path, so check both after locking.
+        let fd = Darwin.open(archive.url.path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK)
+        guard fd >= 0 else { throw sourceError(errno) }
+        defer { Darwin.close(fd) }
+        #if MICA_ISOLATION
+        try Inspection.archiveCheckpoint(archive.url, at: "before-lock")
+        #endif
+        guard flock(fd, LOCK_EX | LOCK_NB) == 0 else {
+            if errno == EWOULDBLOCK { throw BackendError.archiveBusy }
+            throw sourceError(errno)
+        }
+        var locked = stat()
+        guard fstat(fd, &locked) == 0 else { throw sourceError(errno) }
+        try archive.check(locked)
+        try archive.check(sourceStatus(archive.url))
         let original = try Data(contentsOf: archive.url, options: .mappedIfSafe)
         let layout = try parseLayout(original)
-        guard layout.entries == archive.entries else {
-            throw Error.verificationFailed("The archive changed on disk. Reopen it before saving.")
-        }
+        guard layout.entries == archive.entries else { throw BackendError.archiveChanged }
 
         let temporaryURL = archive.url.deletingLastPathComponent()
             .appendingPathComponent(".\(archive.url.lastPathComponent).\(UUID().uuidString).tmp")
@@ -137,9 +179,19 @@ enum ZipArchiveEditor {
             if FileManager.default.fileExists(atPath: backupURL.path) {
                 backupURL = archive.url.appendingPathExtension(UUID().uuidString).appendingPathExtension("bak")
             }
+            #if MICA_ISOLATION
+            try Inspection.archiveCheckpoint(archive.url, at: "before-copy")
+            #endif
+            try archive.check(sourceStatus(archive.url))
             // Refuse to replace if the copy failed, including a name race.
             try FileManager.default.copyItem(at: archive.url, to: backupURL)
         }
+        #if MICA_ISOLATION
+        try Inspection.archiveCheckpoint(archive.url, at: "before-replace")
+        #endif
+        // Other programs can ignore the lock. Check again after the copy,
+        // minimizing the remaining interval before replacement.
+        try archive.check(sourceStatus(archive.url))
         _ = try FileManager.default.replaceItemAt(
             archive.url,
             withItemAt: temporaryURL,

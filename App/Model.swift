@@ -321,6 +321,9 @@ final class SettingsModel: ObservableObject {
         case .staleBookmark: return .expired
         case .outsideGrant: return .noAccess
         case .readOnly: return .readOnly
+        case .archiveBusy: return .archiveBusy
+        case .archiveMissing: return .archiveMissing
+        case .archiveChanged: return .archiveChanged
         case .changedEntry: return .changedEntry
         case .clipboard: return .clipError
         case .selection: return .selection

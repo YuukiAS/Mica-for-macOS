@@ -22,7 +22,7 @@ if [[ "$#" == 0 ]]; then
 elif [[ "$1" != --review ]]; then
     [[ "$#" == 1 ]] || exit 2
     case "$1" in
-        --inspect-only|--navigation-only|--folders-only|--badges-only|--auto-quit-only|--wheel-only|--preferences-only|--writers-only|--screenshots-only|--moves-only|--archive-only) ;;
+        --inspect-only|--navigation-only|--folders-only|--badges-only|--auto-quit-only|--wheel-only|--preferences-only|--writers-only|--screenshots-only|--moves-only|--archive-only|--archive-writers-only) ;;
         *) exit 2 ;;
     esac
 fi
@@ -55,6 +55,91 @@ if [[ "${1:-}" == --review ]]; then
     inspect review review "$@"
     exit
 fi
+case "${1:-}" in
+    ""|--inspect-only|--archive-writers-only)
+        for phase in owner delayed early moved replaced inplace occupied; do
+            pair="archive-$phase"
+            dir="$out/$pair/Volumes/Work"
+            role="$phase"
+            if [[ "$phase" == owner || "$phase" == delayed ]]; then
+                role=owner
+                dir="$out/$pair/Volumes/peer/Volumes/Work"
+            fi
+            inspect "$pair" archive "$role" >"$out/$pair.log" 2>&1 &
+            owner=$!
+            status=0
+            for ((i=0; i<150; i++)); do
+                [[ ! -e "$dir/ready" ]] || break
+                kill -0 "$owner" 2>/dev/null || break
+                sleep 0.1
+            done
+            if [[ ! -e "$dir/ready" ]]; then
+                status=1
+            elif [[ "$role" == owner ]]; then
+                peer=peer
+                if [[ "$phase" == delayed ]]; then peer=delayed; fi
+                inspect "$pair/Volumes/peer" archive "$peer" || status=$?
+            else
+                python3 -I - "$phase" "$dir" <<'PY' || status=$?
+from pathlib import Path
+from zipfile import ZipFile
+import sys
+phase, root = sys.argv[1], Path(sys.argv[2])
+source = root / "Report.zip"
+if phase == "moved":
+    source.rename(root / "moved.zip")
+else:
+    initial = source.stat()
+    target = {"inplace": source, "early": root / "new.zip",
+              "replaced": root / "new.zip", "occupied": root / "Report.zip.bak"}[phase]
+    with ZipFile(target, "w" if phase == "inplace" else "x") as archive:
+        archive.writestr("Report/Notes.md", phase)
+        archive.writestr("Report/Kept.txt", "external")
+    if phase == "inplace":
+        # Keep both identity and length, leaving time metadata to detect the change.
+        with ZipFile(target, "a") as archive:
+            archive.comment = b" " * (initial.st_size - target.stat().st_size)
+        after = source.stat()
+        assert (after.st_ino, after.st_size) == (initial.st_ino, initial.st_size)
+    if phase in ("replaced", "early"):
+        target.replace(source)
+(root / "resume").touch()
+PY
+            fi
+            wait "$owner" || status=$?
+            cat "$out/$pair.log"
+            [[ "$status" == 0 ]] || exit "$status"
+            python3 -I - "$phase" "$dir" <<'PY'
+from pathlib import Path
+from zipfile import ZipFile
+import sys
+phase, root = sys.argv[1], Path(sys.argv[2])
+original = ("first version", "keep me")
+saved = ("\n".join(f"local draft line {line}" for line in range(1, 33)), "keep me")
+external = (phase, "external")
+expected = {"Report.zip.bak": original}
+if phase in ("owner", "delayed"):
+    expected["Report.zip"] = saved
+elif phase == "moved":
+    expected["moved.zip"] = original
+elif phase == "occupied":
+    expected = {"Report.zip": original, "Report.zip.bak": external}
+elif phase == "early":
+    expected = {"Report.zip": external}
+else:
+    expected["Report.zip"] = external
+actual = {}
+for file in [*root.glob("*.zip"), *root.glob("*.bak")]:
+    with ZipFile(file) as archive:
+        actual[file.name] = (archive.read("Report/Notes.md").decode(), archive.read("Report/Kept.txt").decode())
+assert actual == expected, (phase, actual)
+assert not list(root.glob(".*.tmp")) and not list(root.glob("*.lock"))
+print("archive writer verified", phase, sorted(actual))
+PY
+        done
+        if [[ "${1:-}" == --archive-writers-only ]]; then exit; fi
+        ;;
+esac
 case "${1:-}" in
     ""|--inspect-only|--archive-only)
         for width in 700 820; do

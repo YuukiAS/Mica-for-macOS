@@ -268,6 +268,9 @@ enum Words: String, CaseIterable {
     case axUsage
     case showCommand
     case promoteCommand
+    case archiveBusy
+    case archiveMissing
+    case archiveChanged
     case changedEntry
 
     case groupSelection

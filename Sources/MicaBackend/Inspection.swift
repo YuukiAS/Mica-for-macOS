@@ -143,6 +143,30 @@ public final class Inspection: FolderSystem, FinderEffects, CutIO, CaptureIO {
     public func stop() { receiver?.stop(); receiver = nil }
 
     #if MICA_ISOLATION
+    // Controlled interleavings for the isolated ZIP worker only.
+    nonisolated static func archiveCheckpoint(_ url: URL, at stage: String) throws {
+        guard ProcessInfo.processInfo.environment["MICA_INSPECT"] == "archive",
+              let phase = CommandLine.arguments.last else { return }
+        let dir = url.deletingLastPathComponent()
+        let signal: String, awaitSignal: String
+        switch (stage, phase) {
+        case ("before-lock", "delayed"):
+            // Keep the old descriptor until the first writer has replaced the path.
+            (signal, awaitSignal) = ("resume", "published")
+        case ("before-copy", "early"), ("before-copy", "occupied"),
+             ("before-replace", "owner"), ("before-replace", "moved"),
+             ("before-replace", "replaced"), ("before-replace", "inplace"):
+            (signal, awaitSignal) = ("ready", "resume")
+        default: return
+        }
+        try Data().write(to: dir.appendingPathComponent(signal), options: .withoutOverwriting)
+        let deadline = ContinuousClock.now + .seconds(12)
+        while !FileManager.default.fileExists(atPath: dir.appendingPathComponent(awaitSignal).path) {
+            guard ContinuousClock.now < deadline else { throw BackendError.timeout }
+            Thread.sleep(forTimeInterval: 0.01)
+        }
+    }
+
     public func submitSelection(_ token: String, in directory: URL, items: [URL]) throws {
         guard let receiver else { throw BackendError.notStarted }
         try receiver.reload()

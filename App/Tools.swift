@@ -439,7 +439,9 @@ private struct ArchivePanel: View {
                 guard draft.entry == name else { return }
                 apply(result)
             } catch {
-                if error as? BackendError == .changedEntry { draft.conflicted = true }
+                if let failure = error as? BackendError, failure == .changedEntry || failure == .archiveChanged {
+                    draft.conflicted = true
+                }
                 draft.problem = SettingsModel.message(error)
             }
         }
