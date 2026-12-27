@@ -2,7 +2,13 @@
 
 [任务书](BACKEND.md) · [核心契约](CORE_CONTRACT.md) · [build 17 移植范围](BUILD17.md)
 
-## 本轮实测
+## 2026-12-28 Mac mini 复核
+
+在 `work/macmini-native-adapters-20261227` 上复用下述离线库，提取 `6d2f0c3` 的适配器和七项回归，不接入应用工程。用 Swift 6.4.2、macOS 27.2 SDK 串行运行 `bash scripts/verify-core.sh`，146 项通过，0 失败。MicaCore 30 项、MicaBackend 24 项、NoBadgeCore 85 项、ClickMate 7 项。七项增量覆盖登录失败后的重试、截图确认及部分输出、批量书签诊断、容器缺失、损坏命令和通道重连。
+
+本页编号沿用 [后端任务书](BACKEND.md)，仅描述离线行为。应用画面、签名宿主与实际外设仍需另验。
+
+## 早期后端基线
 
 工作分支 `codex/mica-launch-backend` 从 `c9ff6c6` 开始。代码截至 `caf939b`，使用现有 Swift 6.4.2 和 macOS 27.2 SDK，以 macOS 15 为最低目标。单作业串行运行 `bash scripts/verify-core.sh`，139 项通过，0 失败。MicaCore 30 项、MicaBackend 17 项、冻结 NoBadgeCore 85 项、冻结 ClickMate 7 项。核心隔离正反例、UI 与部署边界、敏感信息、两份冻结清单和兼容资源检查通过。
 
@@ -10,7 +16,7 @@
 
 ## 宿主最小调用
 
-Swift 6，macOS 15 起。主进程持有一个后端实例。传入 Mica 自有支持目录和签名宿主解析出的共享容器 URL。构造时只读取兼容清单和平台版本，不订阅系统事件。容器不可用时由宿主报告接入错误，禁止代用其他应用的容器。
+Swift 6，macOS 15 起。主进程持有一个后端实例。传入 Mica 自有支持目录和签名宿主解析出的共享容器 URL。构造时只读取兼容清单和平台版本，不订阅系统事件。容器不可用时传入 nil，启用 Finder 工具后仅该项报告 missingContainer，禁止代用其他应用的容器。
 
 ```swift
 import Foundation
@@ -18,7 +24,7 @@ import MicaCore
 import MicaBackend
 
 @MainActor
-func connect(support: URL, shared: URL,
+func connect(support: URL, shared: URL?,
              render: @escaping @MainActor (BackendState) -> Void) async throws -> MicaBackend {
     let backend = try MicaBackend.production(supportDirectory: support, groupContainer: shared)
     let updates = backend.updates()
@@ -45,7 +51,7 @@ func enableFinder(_ backend: MicaBackend, picked: [URL]) async throws {
 - 存储 v2 迁移 v1 时保留原开关和名单。无文件用安全默认值。文件读取失败、损坏或版本过高时启动失败，保留原件。成功保存后才改变运行状态。操作串行，设置编辑带版本，旧的 `.undo(id)`、`.retry(id)` 会被拒绝。持久化失败重试用 `retryID`，撤销最近一次修改用 `undoID`。
 - `recoveryPending` 独立于开关。恢复权限后显式提交 `.restoreBadges`。只读写 Mica 自己的恢复日志对应的角标。正常隐藏期间查看 `badgeStatus.hidden` 和当前专注模式。
 - `file` 返回任务 ID、进度、失败项、产物和移动撤销 ID。`performFile(_:id:)`、`cancelFile(_:)`、`.undoMove(id)` 由宿主调用。压缩和批处理支持中途取消。ZIP/JAR 单条编辑从安全提交点开始后不强制中断。移动撤销凭据只在当前运行会话内有效。
-- 截图热键产生 `.selectArea`。宿主传显示器 ID 和以该显示器为基准的点坐标。单次调用 `.single`。长截图在 `.begin` 后随用户滚动提交稳定的 `.append`，最后 `.finish` 或 `.cancel`。输出按设置复制或保存。没有常驻抓屏。
+- 截图热键产生 `.selectArea`。宿主传显示器 ID 和以该显示器为基准的点坐标。单次调用 `.single`。长截图在 `.begin` 后随用户滚动提交稳定的 `.append`，最后 `.finish` 或 `.cancel`。输出按设置复制或保存。没有常驻抓屏。需要预览时改用 `.preview` 或 `.previewScroll`，确认时提交同一张预览的 `.confirm(id)`。撤权或已部分输出后旧凭据失效。
 
 ## 验收映射
 

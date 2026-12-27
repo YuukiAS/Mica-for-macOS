@@ -10,6 +10,7 @@ private final class Volumes: FolderSystem {
     var replacement = false
     var readOnly = false
     var opened = 0
+    var attempts = 0
     var rejected: URL?
 
     func grant(_ directory: URL, id: UUID) throws -> FolderGrant {
@@ -19,6 +20,7 @@ private final class Volumes: FolderSystem {
     }
 
     func open(_ grant: FolderGrant) throws -> Scope {
+        attempts += 1
         if grant.id == stale { throw BackendError.staleBookmark }
         let info = try inspect(grant.directory)
         opened += 1
@@ -37,8 +39,12 @@ private final class Volumes: FolderSystem {
 private final class Outputs: FinderEffects {
     var copied: [String] = []
     var opened: [String] = []
+    var opening: (@MainActor () async throws -> Void)?
     func copy(_ text: String) throws { copied.append(text) }
-    func open(_ urls: [URL], with bundle: String) async throws { opened.append(bundle) }
+    func open(_ urls: [URL], with bundle: String) async throws {
+        try await opening?()
+        opened.append(bundle)
+    }
     func reveal(_ urls: [URL]) throws { throw BackendError.unavailable }
     func toggleHidden() throws { throw BackendError.unavailable }
 }
@@ -106,6 +112,66 @@ private final class Rig {
 
 @MainActor
 final class FinderTests: XCTestCase {
+    func testFolderListResolvesEachBookmarkOnlyOnce() async throws {
+        let r = Rig()
+        let folders = try (0..<12).map { try r.folder(String($0)) }
+        try await r.start(folders)
+        let before = r.volumes.attempts
+        let snapshot = try r.app.directoryAccessSnapshot()
+        XCTAssertEqual(snapshot.count, folders.count)
+        XCTAssertEqual(r.volumes.attempts - before, folders.count)
+        try await r.finish()
+    }
+
+    func testMissingContainerOnlyBlocksFinderTools() async throws {
+        let setup = FakeSetup()
+        setup.grants = [.accessibility, .finderExtension, .folderAccess]
+        let app = makeBackend(FaultStore(), setup, finder: MissingFinderContainer())
+        try await app.send(.start)
+        XCTAssertTrue(app.state.failures.isEmpty)
+        try await app.send(.change(.module(.ctrlWheel, true)))
+        try await app.send(.change(.module(.clickMate, true)))
+        try await app.send(.change(.feature(.finderCut, true)))
+        try await app.send(.change(.feature(.finderTools, true)))
+        XCTAssertEqual(app.state.running, [.module(.ctrlWheel), .clickMate(.finderCut)])
+        XCTAssertEqual(app.state.failures, [.clickMate(.finderTools): .missingContainer])
+        XCTAssertNil(app.state.finderCoverage)
+    }
+
+    func testDamagedCommandDoesNotDropValidSiblings() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let channel = SharedChannel(root)
+        try channel.publish(.init(sequence: 1, enabled: true, cut: false, settings: .init(), order: []))
+        let id = UUID()
+        try channel.submit(.init(id: id, sequence: 1, context: .init(directory: root, selection: [], blank: true),
+                                 token: "command:copyPOSIXPath", created: .now))
+        try Data([0]).write(to: channel.directory.appendingPathComponent("broken.command"))
+        XCTAssertEqual(try channel.drain().map(\.id), [id])
+        XCTAssertTrue(try channel.drain().isEmpty)
+    }
+
+    func testReceiverRecoversWhenChannelInitiallyUnavailable() async throws {
+        let rig = Rig()
+        let manager = FileManager.default
+        try manager.createDirectory(at: rig.root, withIntermediateDirectories: true)
+        defer { try? manager.removeItem(at: rig.root) }
+        try Data().write(to: rig.link.directory)
+        XCTAssertThrowsError(try rig.receiver.start())
+        XCTAssertNotNil(rig.receiver.failure)
+        XCTAssertTrue(rig.monitored.isEmpty)
+        try manager.removeItem(at: rig.link.directory)
+        try rig.receiver.start()
+        defer { rig.receiver.stop() }
+        XCTAssertNil(rig.receiver.failure)
+        try await rig.start([rig.folder("Recovered")])
+        for _ in 0..<40 where rig.monitored.isEmpty {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        XCTAssertEqual(rig.monitored.count, 1)
+        try await rig.app.send(.shutdown)
+    }
+
     func testReceiverStartsBeforeFirstHostPublication() async throws {
         let r = Rig()
         let dir = try r.folder("Desktop")
@@ -139,6 +205,11 @@ final class FinderTests: XCTestCase {
         try FileManager.default.createSymbolicLink(at: link, withDestinationURL: outside)
         try await r.start([desk, docs, child, code, usb, downloads, code])
         XCTAssertEqual(r.monitored.count, 5)
+        let id = try XCTUnwrap(r.app.state.preferences.clickMate.finder.folders.first { $0.directory == code }?.id)
+        r.volumes.readOnly = true
+        _ = try await r.app.performFile(.copyDirectory(id))
+        XCTAssertEqual(r.effects.copied.last, code.path)
+        r.volumes.readOnly = false
         XCTAssertEqual(try r.link.coverage()?.monitored, r.monitored)
         for url in [desk, docs, child, usb, downloads] {
             let blank = FinderContext(directory: url, selection: [outside], blank: true)
@@ -260,7 +331,18 @@ final class FinderTests: XCTestCase {
         let file = try XCTUnwrap(result.outputs.first)
         XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), "ok")
         let item = FinderContext(directory: dir, selection: [file], blank: false)
+        r.effects.opening = {
+            try r.receiver.submit("command:copyPOSIXPath", from: blank, sequence: r.receiver.sequence, current: blank)
+            r.host.drain()
+            try await Task.sleep(for: .milliseconds(50))
+            XCTAssertTrue(r.effects.copied.isEmpty)
+        }
         _ = try await r.app.performFile(.menu("pinned:example.editor", item))
+        r.effects.opening = nil
+        for _ in 0..<50 where r.effects.copied.isEmpty {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertEqual(r.effects.copied, [dir.path])
         XCTAssertEqual(r.effects.opened, ["example.editor"])
         XCTAssertThrowsError(try r.receiver.submit("selection:cut", from: item,
                                                   sequence: r.receiver.sequence, current: blank))
@@ -287,14 +369,56 @@ final class FinderTests: XCTestCase {
         _ = try await r.app.performFile(.replaceEntry(url, entry, Data("after".utf8), backup: true))
         let read = try await r.app.performFile(.readEntry(url, entry))
         XCTAssertEqual(read.contents, Data("after".utf8))
+        do {
+            _ = try await r.app.performFile(.replaceEntry(url, entry, Data(), backup: true,
+                                                         expected: Data("before".utf8)))
+            XCTFail()
+        } catch { XCTAssertEqual(error as? BackendError, .changedEntry) }
+        let unchanged = try await r.app.performFile(.readEntry(url, entry))
+        XCTAssertEqual(unchanged.contents, read.contents)
+        _ = try await r.app.performFile(.replaceEntry(url, entry, Data("latest".utf8), backup: true, expected: read.contents))
+        let versions = try FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)
+            .filter { $0.pathExtension == "bak" }
+        XCTAssertEqual(versions.count, 2)
+        let saved = try versions.map { try ZipArchiveEditor.readEntry(named: entry, from: ZipArchiveEditor.open($0)) }
+        XCTAssertTrue(saved.contains(Data("before".utf8)))
+        XCTAssertTrue(saved.contains(Data("after".utf8)))
+        let update = r.host.update
+        var refreshed = false
+        r.host.update = { event in
+            update?(event)
+            if case .progress = event, !refreshed {
+                refreshed = true
+                do { try r.host.publish(r.app.state.preferences.clickMate) }
+                catch { XCTFail() }
+            }
+        }
         let move = try await r.app.performFile(.menu("command:moveToNewFolder", ctx))
+        r.host.update = update
+        XCTAssertTrue(refreshed)
         XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
         let ticket = try XCTUnwrap(move.undoID)
+        XCTAssertEqual(r.app.state.moves.first?.source, file)
+        XCTAssertEqual(r.app.state.moves.first?.destination, move.outputs.first)
+        _ = try await r.app.performFile(.menu("command:copyPOSIXPath", blank))
+        XCTAssertEqual(r.app.state.moves.map(\.id), [ticket])
+        try await r.app.send(.change(.feature(.finderCut, false)))
+        XCTAssertEqual(r.app.state.moves.map(\.id), [ticket])
         _ = try await r.app.performFile(.undoMove(ticket))
+        XCTAssertTrue(r.app.state.moves.isEmpty)
         XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), "before")
         do { _ = try await r.app.performFile(.undoMove(ticket)); XCTFail() } catch {}
         let duplicate = try await r.app.performFile(.menu("command:duplicateTimestamp", ctx))
         XCTAssertEqual(duplicate.outputs.count, 1)
+        let pair = FinderContext(directory: dir, selection: [file, try XCTUnwrap(duplicate.outputs.first)], blank: false)
+        let moved = try await r.app.performFile(.menu("command:moveToNewFolder", pair))
+        let missing = try XCTUnwrap(moved.outputs.last)
+        try FileManager.default.removeItem(at: missing)
+        let restored = try await r.app.performFile(.undoMove(try XCTUnwrap(moved.undoID)))
+        XCTAssertEqual(restored.outputs, [file])
+        XCTAssertEqual(restored.failures, [missing])
+        XCTAssertNotNil(restored.undoID)
+        XCTAssertEqual(r.app.state.moves.first?.count, 1)
         let task = Task { @MainActor in try await r.app.performFile(.menu("command:compress", ctx)) }
         task.cancel()
         do { _ = try await task.value; XCTFail() } catch is CancellationError {}

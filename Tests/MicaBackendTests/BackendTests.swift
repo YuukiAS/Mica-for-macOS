@@ -175,6 +175,25 @@ final class BackendTests: XCTestCase {
         XCTAssertTrue(app.state.running.isEmpty)
     }
 
+    func testRetryLoginAfterFailedUndoAndForegroundCheck() async throws {
+        let setup = FakeSetup()
+        let app = makeBackend(FaultStore(), setup)
+        try await app.send(.start)
+        try await app.send(.change(.login(true)))
+        setup.rejectLogin = true
+        do {
+            try await app.send(.undo(XCTUnwrap(app.state.undoID)))
+            XCTFail()
+        } catch { XCTAssertEqual(error as? BackendError, .registration) }
+        let retry = try XCTUnwrap(app.state.retryID)
+        try await app.send(.recheck)
+        XCTAssertEqual(app.state.retryID, retry)
+        setup.rejectLogin = false
+        try await app.send(.retry(retry))
+        XCTAssertFalse(app.state.preferences.launchAtLogin)
+        XCTAssertEqual(app.state.login, .disabled)
+    }
+
     func testLoginAndConflicts() async throws {
         let setup = FakeSetup()
         setup.rejectLogin = true

@@ -26,6 +26,8 @@ public struct BackendState: Sendable {
     public internal(set) var capture = CaptureState.idle
     public internal(set) var finderCoverage: FinderCoverage?
     public internal(set) var file: FileUpdate?
+    public internal(set) var moves: [PendingMove] = []
+    public internal(set) var checked = MicaSetupSnapshot()
     public internal(set) var badgeStatus = BadgeStatus()
     public internal(set) var recoveryPending = false
     public internal(set) var lastError: BackendError?
@@ -116,13 +118,18 @@ public final class MicaBackend {
     }
 
     private func connectOutputs() {
+        (services[.clickMate(.finderTools)] as? FinderHost)?.movesChanged = { [weak self] moves in
+            self?.state.moves = moves
+            self?.publish()
+        }
         (services[.clickMate(.finderTools)] as? FinderHost)?.coverageChanged = { [weak self] coverage in
             self?.state.finderCoverage = coverage
             self?.publish()
         }
         (services[.clickMate(.finderTools)] as? FinderHost)?.update = { [weak self] result in
-            self?.state.file = result
-            self?.publish()
+            guard let self, self.state.started, self.applied[.clickMate(.finderTools)] != nil else { return }
+            self.state.file = result
+            self.publish()
         }
         (services[.clickMate(.screenshots)] as? CaptureService)?.update = { [weak self] result in
             self?.state.capture = result
@@ -165,18 +172,26 @@ public final class MicaBackend {
             guard state.retryID == id, let retry else { throw BackendError.staleOperation }
             request = retry
         }
-        state.retryID = nil
-        retry = nil
-        state.lastError = nil
+        // A passive foreground refresh must not consume a pending retry.
+        let keepRetry: Bool
+        if case .recheck = action { keepRetry = state.retryID != nil } else { keepRetry = false }
+        if !keepRetry {
+            state.retryID = nil
+            retry = nil
+            state.lastError = nil
+        }
         do {
             try await perform(request)
             publish()
             return state
         } catch {
             let failure = error as? BackendError ?? .unavailable
+            if keepRetry { throw failure }
             state.lastError = failure
             if failure != .staleOperation {
-                retry = request
+                // A login change can fail after its preference was committed.
+                // Reapply that intent, never replay a consumed undo ticket.
+                retry = failure == .registration ? .change(.login(state.preferences.launchAtLogin)) : request
                 state.retryID = UUID()
             }
             publish()
@@ -223,6 +238,15 @@ public final class MicaBackend {
             }
             try await badges.restore()
         default: break
+        }
+        if state.capture.isInProgress && value.modules.clickMate && value.clickMate.features.screenshots {
+            let click = value.clickMate
+            guard click.screenshotSettings == old.clickMate.screenshotSettings,
+                  click.screenshotShortcut == old.clickMate.screenshotShortcut,
+                  !click.features.finderCut || !click.finderCutShortcut.baseline.conflicts(with: click.screenshotShortcut.baseline)
+            else {
+                throw BackendError.staleOperation
+            }
         }
         if value != old {
             state.preferences = try writer.commit(value, replacing: old)
@@ -357,6 +381,10 @@ public final class MicaBackend {
             case .module(let id): guard prefs.modules[id] else { continue }
             case .clickMate(let id): guard prefs.modules.clickMate && click.features[id] else { continue }
             }
+            if key == .clickMate(.finderTools), services[key] is MissingFinderContainer {
+                state.failures[key] = .missingContainer
+                continue
+            }
             if key == .clickMate(.screenshots) || key == .clickMate(.finderCut) {
                 let shortcut = key == .clickMate(.screenshots) ? click.screenshotShortcut : click.finderCutShortcut
                 guard shortcut.baseline.isValid else { state.failures[key] = .invalidConfiguration; continue }
@@ -372,6 +400,7 @@ public final class MicaBackend {
             let missing = context.setup.unsatisfied(in: key.requiredSetup)
             if missing.isEmpty { wanted.insert(key) } else { state.missing[key] = missing }
         }
+        state.checked = context.setup
         for key in keys where !wanted.contains(key) || changed(key, prefs) { await stop(key) }
         for key in keys where wanted.contains(key) && applied[key] == nil {
             guard let service = services[key] else { state.failures[key] = .unavailable; continue }

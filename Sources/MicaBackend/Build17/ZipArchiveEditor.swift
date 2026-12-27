@@ -91,7 +91,7 @@ enum ZipArchiveEditor {
     }
 
     /// Writes a validated archive next to the original, then atomically replaces it.
-    /// A backup is only created when `createBackup` is true and it does not yet exist.
+    /// When requested, preserve a separate copy for each replacement.
     static func replaceEntry(
         named name: String,
         with contents: Data,
@@ -120,6 +120,7 @@ enum ZipArchiveEditor {
             replacing: replacement,
             contents: contents
         )
+        try Task.checkCancellation()
         try rewritten.write(to: temporaryURL, options: .withoutOverwriting)
         try copyFilePermissions(from: archive.url, to: temporaryURL)
         try verify(
@@ -129,11 +130,15 @@ enum ZipArchiveEditor {
             originalEntries: layout.entries
         )
 
+        // Past this point keep the backup and replacement together.
+        try Task.checkCancellation()
         if createBackup {
-            let backupURL = archive.url.appendingPathExtension("bak")
-            if !FileManager.default.fileExists(atPath: backupURL.path) {
-                try FileManager.default.copyItem(at: archive.url, to: backupURL)
+            var backupURL = archive.url.appendingPathExtension("bak")
+            if FileManager.default.fileExists(atPath: backupURL.path) {
+                backupURL = archive.url.appendingPathExtension(UUID().uuidString).appendingPathExtension("bak")
             }
+            // Refuse to replace if the copy failed, including a name race.
+            try FileManager.default.copyItem(at: archive.url, to: backupURL)
         }
         _ = try FileManager.default.replaceItemAt(
             archive.url,

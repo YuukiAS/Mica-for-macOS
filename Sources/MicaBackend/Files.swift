@@ -4,13 +4,15 @@ import MicaCore
 
 public enum FileRequest: Sendable {
     case menu(String, FinderContext)
+    case copyDirectory(UUID)
     case readEntry(URL, String)
-    case replaceEntry(URL, String, Data, backup: Bool)
+    case replaceEntry(URL, String, Data, backup: Bool, expected: Data? = nil)
     case undoMove(UUID)
 }
 
 public struct FileResult: Sendable {
     public internal(set) var outputs: [URL] = []
+    public internal(set) var archiveURL: URL?
     public internal(set) var entries: [String] = []
     public internal(set) var contents: Data?
     public internal(set) var failures: [URL] = []
@@ -24,6 +26,13 @@ public enum FileUpdate: Sendable {
     case progress(UUID, completed: Int64, total: Int64)
     case finished(UUID, FileResult)
     case failed(UUID, BackendError)
+}
+
+public struct PendingMove: Sendable, Identifiable {
+    public let id: UUID
+    public let count: Int
+    public let source: URL
+    public let destination: URL
 }
 
 @MainActor
@@ -65,8 +74,8 @@ struct MacFinderEffects: FinderEffects {
 private enum FileWork: Sendable {
     case create(FileTemplate, URL)
     case batch(MenuCommand, [URL])
-    case restore(FileActions.MoveReceipt)
-    case archive(URL, String?, Data?, Bool)
+    case restore(FileActions.MoveReceipt, Set<URL>)
+    case archive(URL, String?, Data?, Bool, Data?)
 
     func run(progress: @escaping @Sendable (Int64, Int64) -> Void) throws -> FileResult {
         try Task.checkCancellation()
@@ -80,15 +89,22 @@ private enum FileWork: Sendable {
         switch self {
         case let .create(template, directory):
             result.outputs = [try FileCreator.createFile(from: template, in: directory)]
-        case let .restore(receipt):
-            finish(FileActions.restoreMovedItems(receipt, isCancelled: { Task.isCancelled }))
-        case let .archive(url, entry, data, backup):
+        case let .restore(receipt, permitted):
+            finish(FileActions.restoreMovedItems(receipt, permitted: { permitted.contains($0) },
+                                                 isCancelled: { Task.isCancelled }))
+        case let .archive(url, entry, data, backup, expected):
+            result.archiveURL = url
             let archive = try ZipArchiveEditor.open(url)
             if let entry {
                 guard let item = archive.entries.first(where: { $0.name == entry }),
                       item.uncompressedSize <= 32 * 1024 * 1024 else { throw BackendError.fileOperation }
                 if let data {
                     guard data.count <= 32 * 1024 * 1024 else { throw BackendError.fileOperation }
+                    try Task.checkCancellation()
+                    if let expected {
+                        let current = try ZipArchiveEditor.readEntry(named: entry, from: archive)
+                        guard current == expected else { throw BackendError.changedEntry }
+                    }
                     try Task.checkCancellation()
                     try ZipArchiveEditor.replaceEntry(named: entry, with: data, in: archive, createBackup: backup)
                     result.outputs = [url]
@@ -137,10 +153,15 @@ final class FinderHost: FeatureService {
     let cut: CutService
     let effects: any FinderEffects
     private var active: FinderSnapshot?
+    // Publication sequence invalidates incoming menu commands, not an
+    // already accepted move. Only ending this service invalidates the worker.
+    private var lifetime = UUID()
     private var cancelWatch: Cancel?
     private var worker: Task<FileResult, Error>?
     private var current: UUID?
     private var receipts: [UUID: FileActions.MoveReceipt] = [:]
+    private var pending: [PendingMove] = []
+    var movesChanged: (([PendingMove]) -> Void)?
     private var drainTask: Task<Void, Never>?
     private var dirty = false
     private var report: (@MainActor @Sendable (ServiceEvent) -> Void)?
@@ -180,6 +201,7 @@ final class FinderHost: FeatureService {
     }
 
     func stop() async throws {
+        lifetime = UUID()
         active = nil
         report = nil
         cancelWatch?()
@@ -188,17 +210,20 @@ final class FinderHost: FeatureService {
         worker?.cancel()
         _ = await worker?.result
         await drainTask?.value
-        receipts.removeAll()
+        // Retain session undo on reconfiguration. Restoration always checks
+        // the current grants and the fingerprints of the moved items again.
         try publish(nil)
     }
 
     func drain() {
         dirty = true
-        guard drainTask == nil else { return }
+        // Leave incoming files unclaimed while a settings operation is in
+        // progress. Its completion schedules another drain.
+        guard drainTask == nil, current == nil, active != nil else { return }
         drainTask = Task { [weak self] in
             guard let self else { return }
             defer { self.drainTask = nil }
-            while self.dirty && !Task.isCancelled {
+            while self.dirty && !Task.isCancelled && self.current == nil {
                 self.dirty = false
                 do {
                     self.coverageChanged?(try self.channel.coverage())
@@ -209,7 +234,7 @@ final class FinderHost: FeatureService {
                             continue
                         }
                         do { _ = try await self.execute(.menu(message.token, message.context), id: message.id) }
-                        catch { self.update?(.failed(message.id, error as? BackendError ?? .fileOperation)) }
+                        catch { if Task.isCancelled { return } }
                     }
                 } catch { self.report?(.failed(.fileOperation)); return }
             }
@@ -221,11 +246,28 @@ final class FinderHost: FeatureService {
     }
 
     func execute(_ request: FileRequest, id: UUID) async throws -> FileResult {
-        guard let active, current == nil, try channel.latest() == active else { throw BackendError.staleCommand }
+        guard let active, current == nil, try channel.latest() == active else {
+            if current == nil, self.active != nil { update?(.failed(id, .staleCommand)) }
+            throw BackendError.staleCommand
+        }
         try Task.checkCancellation()
+        let session = lifetime
+        do { return try await perform(request, id: id, active: active, session: session) }
+        catch {
+            let failure = error as? BackendError ?? .fileOperation
+            if self.lifetime == session && self.active != nil { update?(.failed(id, failure)) }
+            throw failure
+        }
+    }
+
+    private func perform(_ request: FileRequest, id: UUID, active: FinderSnapshot, session: UUID) async throws -> FileResult {
         current = id
         update?(.progress(id, completed: 0, total: 0))
-        defer { current = nil; worker = nil }
+        defer {
+            current = nil
+            worker = nil
+            if dirty { drain() }
+        }
         let resolved = folders.resolve(active.settings.folders)
         defer { resolved.opened.forEach { $0.1.close() } }
         func check(_ url: URL, write: Bool = false) throws {
@@ -234,24 +276,36 @@ final class FinderHost: FeatureService {
             if write && !access.writable { throw BackendError.readOnly }
         }
         let work: FileWork?
-        func archive(_ url: URL, _ name: String?, _ data: Data?, _ backup: Bool) throws -> FileWork {
+        func archive(_ url: URL, _ name: String?, _ data: Data?, _ backup: Bool, expected: Data? = nil) throws -> FileWork {
             try check(url, write: data != nil)
             try check(url.deletingLastPathComponent(), write: data != nil)
             guard ["zip", "jar"].contains(url.pathExtension.lowercased()),
                   !active.settings.hidden.contains("editArchive") else { throw BackendError.invalidConfiguration }
-            return .archive(url, name, data, backup)
+            return .archive(url, name, data, backup, expected)
         }
         switch request {
+        case .copyDirectory(let grantID):
+            guard let match = resolved.opened.first(where: { $0.0.id == grantID }) else {
+                throw resolved.issues[grantID] ?? BackendError.outsideGrant
+            }
+            try check(match.1.directory)
+            try effects.copy(match.1.directory.path)
+            work = nil
         case .readEntry(let url, let entry): work = try archive(url, entry, nil, false)
-        case let .replaceEntry(url, entry, data, backup): work = try archive(url, entry, data, backup)
+        case let .replaceEntry(url, entry, data, backup, expected):
+            work = try archive(url, entry, data, backup, expected: expected)
         case .undoMove(let ticket):
             guard let receipt = receipts[ticket] else { throw BackendError.staleOperation }
+            var permitted = Set<URL>()
             for entry in receipt.entries {
-                try check(entry.destinationURL)
-                try check(entry.destinationURL.deletingLastPathComponent(), write: true)
-                try check(entry.sourceURL.deletingLastPathComponent(), write: true)
+                do {
+                    try check(entry.destinationURL)
+                    try check(entry.destinationURL.deletingLastPathComponent(), write: true)
+                    try check(entry.sourceURL.deletingLastPathComponent(), write: true)
+                    permitted.insert(entry.destinationURL)
+                } catch { continue }
             }
-            work = .restore(receipt)
+            work = .restore(receipt, permitted)
         case let .menu(raw, context):
             guard let token = FinderCommandToken(rawValue: raw),
                   active.menu(context, writable: true).contains(where: { $0.token == raw }) else {
@@ -300,7 +354,7 @@ final class FinderHost: FeatureService {
         if let work {
             let emit: @Sendable (Int64, Int64) -> Void = { [weak self] done, total in
                 Task { @MainActor in
-                    if self?.current == id { self?.update?(.progress(id, completed: done, total: total)) }
+                    if self?.current == id, self?.lifetime == session && self?.active != nil { self?.update?(.progress(id, completed: done, total: total)) }
                 }
             }
             let task = Task.detached(priority: .utility) { try work.run(progress: emit) }
@@ -312,15 +366,24 @@ final class FinderHost: FeatureService {
                 if FileAccessFailure(error).isPermissionDenied { throw BackendError.readOnly }
                 throw error as? BackendError ?? .fileOperation
             }
-            guard self.active == active else { throw BackendError.staleCommand }
-            if case .undoMove(let ticket) = request { receipts[ticket] = nil }
-            if let receipt = result.receipt {
+            // A batch may have moved some files before cancellation. Preserve
+            // the receipt even when its progress stream has already closed.
+            if case .undoMove(let ticket) = request {
+                receipts[ticket] = nil
+                pending.removeAll { $0.id == ticket }
+            }
+            if let receipt = result.receipt, let first = receipt.entries.first {
                 let ticket = UUID()
                 receipts[ticket] = receipt
+                pending.insert(.init(id: ticket, count: receipt.entries.count,
+                                     source: first.sourceURL, destination: first.destinationURL), at: 0)
                 result.undoID = ticket
             }
+            movesChanged?(pending)
+            guard self.lifetime == session && self.active != nil else { throw BackendError.staleCommand }
             if let text = result.text, !task.isCancelled { try effects.copy(text) }
         }
+        guard self.lifetime == session && self.active != nil else { throw BackendError.staleCommand }
         update?(.finished(id, result))
         return result
     }

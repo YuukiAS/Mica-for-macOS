@@ -20,7 +20,7 @@ let package = Package(
             "legacy/clickmate-core/Tests", "legacy/clickmate-core/Package.swift",
             "legacy/clickmate-core/LICENSE", "legacy/clickmate-core/SOURCE_MANIFEST.sha256",
             "legacy/clickmate-core/MIGRATION_INVENTORY.md", "legacy/clickmate-core/MIGRATION_SOURCE.md",
-            "docs", "scripts", "README.md", "AGENTS.md", "TODO.md", "ROADMAP.md"
+            "docs", "scripts", "tasks", "STATE.md", "README.md", "AGENTS.md", "TODO.md", "ROADMAP.md"
         ], sources: ["Sources/MicaBackend", "legacy/clickmate-core/Sources/ClickMateCoreBaseline"],
            resources: [.copy("NoBadge/Resources/Compatibility.json")]),
         .testTarget(name: "MicaCoreTests", dependencies: ["MicaCore"]),

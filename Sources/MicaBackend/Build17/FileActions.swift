@@ -4,16 +4,6 @@ import Foundation
 import ImageIO
 
 enum FileActions {
-    static func destinationDirectory(selectedURLs: [URL], targetedURL: URL?) -> URL? {
-        if selectedURLs.count == 1, let first = selectedURLs.first {
-            return first.hasDirectoryPath ? first : first.deletingLastPathComponent()
-        }
-        if let first = selectedURLs.first {
-            return first.deletingLastPathComponent()
-        }
-        return targetedURL
-    }
-
     static func metadataSummary(urls: [URL]) -> String {
         urls.map { url in
             var lines = [String]()
@@ -192,7 +182,8 @@ extension FileActions {
     }
 
     static func restoreMovedItems(
-        _ receipt: MoveReceipt, isCancelled: () -> Bool = { false }, didProcess: (ItemResult) -> Void = { _ in }
+        _ receipt: MoveReceipt, permitted: (URL) -> Bool = { _ in true },
+        isCancelled: () -> Bool = { false }, didProcess: (ItemResult) -> Void = { _ in }
     ) -> BatchResult {
         var items: [ItemResult] = []
         var wasCancelled = false
@@ -205,6 +196,7 @@ extension FileActions {
             }
             let item: ItemResult
             do {
+                guard permitted(entry.destinationURL) else { throw CocoaError(.fileReadNoPermission) }
                 guard try fingerprint(of: entry.destinationURL) == entry.fingerprint else { throw BatchError.changedSinceMove }
                 guard !itemExists(at: entry.sourceURL) else { throw BatchError.originalPathOccupied }
                 try moveItemExclusively(from: entry.destinationURL, to: entry.sourceURL)
