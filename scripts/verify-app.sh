@@ -22,7 +22,7 @@ if [[ "$#" == 0 ]]; then
 elif [[ "$1" != --review ]]; then
     [[ "$#" == 1 ]] || exit 2
     case "$1" in
-        --inspect-only|--navigation-only|--folders-only|--badges-only|--auto-quit-only|--wheel-only|--preferences-only) ;;
+        --inspect-only|--navigation-only|--folders-only|--badges-only|--auto-quit-only|--wheel-only|--preferences-only|--writers-only) ;;
         *) exit 2 ;;
     esac
 fi
@@ -44,8 +44,10 @@ inspect() {
     local path="$out/$1"
     local mode="$2"
     shift 2
-    mkdir -p "$path/home"
-    HOME="$path/home" CFFIXED_USER_HOME="$path/home" MICA_TEST_ROOT="$path" MICA_INSPECT="$mode" "$exe" "$@"
+    local home="$path/home"
+    if [[ "$mode" == writers ]]; then home="$path/home-$1"; fi
+    mkdir -p "$home"
+    HOME="$home" CFFIXED_USER_HOME="$home" MICA_TEST_ROOT="$path" MICA_INSPECT="$mode" "$exe" "$@"
 }
 if [[ "${1:-}" == --review ]]; then
     shift
@@ -53,6 +55,27 @@ if [[ "${1:-}" == --review ]]; then
     inspect review review "$@"
     exit
 fi
+case "${1:-}" in
+    ""|--inspect-only|--writers-only)
+        for phase in commit interrupt; do
+            pair="writers-$phase"
+            mkdir "$out/$pair"
+            printf '%s\n' '{"schemaVersion":1,"modules":{"autoQuit":true},"autoQuit":{"allowlist":["com.colliderli.iina"]}}' >"$out/$pair/prefs.json"
+            inspect "$pair" writers owner "$phase" >"$out/$pair/owner.log" 2>&1 &
+            owner=$!
+            inspect "$pair" writers contender "$phase" >"$out/$pair/contender.log" 2>&1 &
+            contender=$!
+            status=0
+            wait "$owner" || status=$?
+            touch "$out/$pair/owner-exited"
+            wait "$contender" || status=$?
+            cat "$out/$pair/owner.log" "$out/$pair/contender.log"
+            [[ "$status" == 0 ]] || exit "$status"
+            grep -q "^writers $phase busy " "$out/$pair/contender.log"
+        done
+        if [[ "${1:-}" == --writers-only ]]; then exit; fi
+        ;;
+esac
 case "${1:-}" in
     ""|--inspect-only|--preferences-only)
         for phase in edit reopen; do

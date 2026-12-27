@@ -5,7 +5,7 @@ typealias Cancel = @MainActor () -> Void
 typealias Callback = @MainActor @Sendable () -> Void
 
 public enum BackendError: Error, Equatable, Sendable {
-    case corruptPreferences, newerSchema(Int), readFailed, saveFailed, staleOperation
+    case corruptPreferences, newerSchema(Int), readFailed, saveFailed, saveBusy, staleOperation
     case missingContainer, notStarted, unavailable, invalidConfiguration, shortcutConflict, registration
     case setup(MicaSetupRequirement), recoveryPending, incompatible, invalidSnapshot
     case offline, wrongVolume, staleBookmark, outsideGrant, readOnly, staleCommand

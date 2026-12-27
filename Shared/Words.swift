@@ -200,6 +200,7 @@ enum Words: String, CaseIterable {
     case pinned
     case standard
     case loadError
+    case saveBusy
     case saveError
     case future
     case invalid

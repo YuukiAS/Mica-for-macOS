@@ -294,7 +294,7 @@ public final class MicaBackend {
             catch let failure as BackendError {
                 // A failed save can retry the same edit. A changed or
                 // unreadable base requires an explicit reload instead.
-                if failure != .saveFailed {
+                if failure != .saveFailed && failure != .saveBusy {
                     state.preferenceIssue = failure
                     state.settingUndo = nil
                     undo = nil

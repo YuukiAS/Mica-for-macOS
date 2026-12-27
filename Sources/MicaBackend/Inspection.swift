@@ -116,6 +116,9 @@ public final class AutoQuitInspection: WindowSource {
 @MainActor
 public final class Inspection: FolderSystem, FinderEffects, CutIO, CaptureIO {
     private let root: URL
+    #if MICA_ISOLATION
+    public static var afterPreferenceComparison: (() throws -> Void)?
+    #endif
     private var receiver: FinderReceiver?
     public var failures: [URL: BackendError] = [:]
     public private(set) var copied: String?

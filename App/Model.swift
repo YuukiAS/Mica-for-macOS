@@ -296,6 +296,7 @@ final class SettingsModel: ObservableObject {
         case .corruptPreferences, .readFailed, .invalidSnapshot: return .loadError
         case .newerSchema: return .future
         case .saveFailed: return .saveError
+        case .saveBusy: return .saveBusy
         case .staleOperation, .staleCommand: return .stale
         case .missingContainer: return .container
         case .notStarted, .setup: return .notReady

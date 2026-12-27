@@ -56,7 +56,7 @@ enum Isolation {
     static func preflight() {
         guard let mode = env["MICA_INSPECT"],
               ["cold", "workflow", "matrix", "interactive", "review", "recovery",
-               "startupFailure", "navigation", "folders", "badges", "autoQuit", "ctrlWheel", "preferences"].contains(mode) else { exit(9) }
+               "startupFailure", "navigation", "folders", "badges", "autoQuit", "ctrlWheel", "preferences", "writers"].contains(mode) else { exit(9) }
         _ = root
         print("ISOLATED_START mode=\(mode)")
         // Bound even a modal run-loop stall to this process.
@@ -77,6 +77,7 @@ enum Isolation {
         if env["MICA_INSPECT"] == "startupFailure" { throw BackendError.unavailable }
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         let store = FileMicaPreferencesStore(fileURL: root.appendingPathComponent("prefs.json"))
+        if env["MICA_INSPECT"] == "writers" { setup.granted = [.accessibility] }
         if env["MICA_INSPECT"] == "preferences" {
             setup.granted = [.accessibility]
             if CommandLine.arguments.last == "edit" {
@@ -121,7 +122,9 @@ enum Isolation {
             guard delegate.window === win, win.isVisible else { exit(14) }
             try await settle()
             if env["MICA_INSPECT"] == "interactive" { return }
-            if env["MICA_INSPECT"] == "preferences" {
+            if env["MICA_INSPECT"] == "writers" {
+                try await competingWriters(win, model)
+            } else if env["MICA_INSPECT"] == "preferences" {
                 try await preferencesWorkflow(win, model)
             } else if env["MICA_INSPECT"] == "ctrlWheel" {
                 try await wheelWorkflow(win, model)
@@ -372,6 +375,82 @@ enum Isolation {
             win.sendEvent(event)
         }
         try await settle()
+    }
+
+    // Two isolated app instances start from the same v1 file. Only the
+    // inspection owner pauses in the gap between comparison and replacement.
+    private static func competingWriters(_ win: NSWindow, _ model: SettingsModel) async throws {
+        win.setFrame(NSRect(x: 60, y: 80, width: 700, height: 520), display: true)
+        let owner = CommandLine.arguments.dropLast().last == "owner"
+        let interrupted = CommandLine.arguments.last == "interrupt"
+        let store = FileMicaPreferencesStore(fileURL: root.appendingPathComponent("prefs.json"))
+        let base = model.prefs, id = "com.colliderli.iina"
+        guard base.revision == 0, base.autoQuit.monitored == [id], base.modules.autoQuit else { exit(160) }
+        let compared = root.appendingPathComponent("compared")
+        let attempted = root.appendingPathComponent("attempted")
+        let deadline = ContinuousClock.now + .seconds(15)
+        try await settle()
+        if owner {
+            Inspection.afterPreferenceComparison = {
+                try Data().write(to: compared, options: .withoutOverwriting)
+                while !FileManager.default.fileExists(atPath: attempted.path) {
+                    guard ContinuousClock.now < deadline else { exit(161) }
+                    Thread.sleep(forTimeInterval: 0.01)
+                }
+                if interrupted { _exit(0) } // No cleanup or explicit unlock.
+            }
+            defer { Inspection.afterPreferenceComparison = nil }
+            try await click(Words.enable.format(Words.autoQuit.text), in: win)
+            guard !interrupted, !model.prefs.modules.autoQuit, model.prefs.revision == 1,
+                  try store.load() == model.prefs else { exit(162) }
+            return
+        }
+        func waitFor(_ marker: URL) async throws {
+            while !FileManager.default.fileExists(atPath: marker.path) {
+                guard ContinuousClock.now < deadline else { exit(163) }
+                try await Task.sleep(for: .milliseconds(10))
+            }
+        }
+        try await click(Words.list.text, in: win)
+        try await waitFor(compared)
+        let start = ContinuousClock.now
+        try await click(Words.excludeApp.format(name(id)), in: win)
+        let elapsed = start.duration(to: .now)
+        let afterAttempt = try store.load()
+        try Data().write(to: attempted, options: .withoutOverwriting)
+        try await waitFor(root.appendingPathComponent("owner-exited"))
+        let published = try store.load()
+        guard elapsed < .seconds(2), model.state.lastError == .saveBusy,
+              model.state.retryID != nil, model.state.preferenceIssue == nil,
+              model.prefs == base, afterAttempt == base, model.state.running == [.module(.autoQuit)],
+              elements(win).contains(where: { $0.value == Words.saveBusy.text || $0.label == Words.saveBusy.text })
+        else {
+            print("Unexpected competing save", elapsed, "attempt", afterAttempt.revision,
+                  afterAttempt.autoQuit.excluded, "final", published.revision, published.autoQuit.excluded)
+            exit(164)
+        }
+        try snapshot(win, id: "busy")
+        try await click(Words.retry.text, in: win)
+        if interrupted {
+            guard published == base else { exit(165) }
+        } else {
+            guard published.revision == 1, !published.modules.autoQuit,
+                  model.state.preferenceIssue == .staleOperation, model.state.retryID == nil,
+                  model.prefs == base, try store.load() == published else { exit(166) }
+            try snapshot(win, id: "conflict")
+            try await click(Words.reloadSettings.text, in: win)
+            guard model.prefs == published, model.state.running.isEmpty else { exit(167) }
+            try await click(Words.excludeApp.format(name(id)), in: win)
+        }
+        var expected = published
+        expected.revision += 1
+        expected.autoQuit.excluded.insert(id)
+        let raw = try JSONSerialization.jsonObject(with: Data(contentsOf: store.fileURL)) as? [String: Any]
+        guard raw?["schemaVersion"] as? Int == MicaPreferences.currentSchemaVersion,
+              model.prefs == expected, try store.load() == expected, model.state.lastError == nil,
+              model.state.retryID == nil, setup.guided.isEmpty, setup.login == .disabled else { exit(168) }
+        try snapshot(win, id: "saved")
+        print("writers", interrupted ? "interrupt" : "commit", "busy", elapsed, "revision", expected.revision)
     }
 
     private static func preferencesWorkflow(_ win: NSWindow, _ model: SettingsModel) async throws {

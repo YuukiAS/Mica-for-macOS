@@ -133,6 +133,37 @@ final class BackendTests: XCTestCase {
         XCTAssertEqual(second.state.running, [.module(.ctrlWheel)])
     }
 
+    func testLockPathFailurePreservesSettingsAndRetry() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let url = root.appendingPathComponent("prefs.json")
+        let sidecar = url.appendingPathExtension("lock")
+        let store = FileMicaPreferencesStore(fileURL: url)
+        let app = makeBackend(store, FakeSetup())
+        try await app.send(.start)
+        try await app.send(.change(.add("example.player")))
+        let saved = app.state.preferences
+        let undo = try XCTUnwrap(app.state.undoID)
+        let original = root.appendingPathComponent("original.lock")
+        try FileManager.default.moveItem(at: sidecar, to: original)
+        try FileManager.default.createSymbolicLink(at: sidecar, withDestinationURL: original)
+        do { try await app.send(.change(.add("example.writer"))); XCTFail() }
+        catch BackendError.saveFailed {}
+        let retry = try XCTUnwrap(app.state.retryID)
+        XCTAssertEqual(app.state.undoID, undo)
+        XCTAssertEqual(app.state.preferences, saved)
+        XCTAssertEqual(try store.load(), saved)
+        XCTAssertNil(app.state.preferenceIssue)
+        try FileManager.default.removeItem(at: sidecar)
+        try FileManager.default.moveItem(at: original, to: sidecar)
+        try await app.send(.retry(retry))
+        let final = try store.load()
+        XCTAssertEqual(final.revision, 2)
+        XCTAssertEqual(final.autoQuit.monitored, ["example.player", "example.writer"])
+        XCTAssertEqual(final, app.state.preferences)
+        try await app.send(.shutdown)
+    }
+
     func testExplicitReloadUsesLatestSnapshotWithoutReplayingRetryOrLogin() async throws {
         let store = FaultStore(), setup = FakeSetup(), wheel = Probe()
         setup.grants = [.accessibility]
