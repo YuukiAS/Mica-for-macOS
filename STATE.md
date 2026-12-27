@@ -2,7 +2,7 @@
 
 ## Mac mini
 
-本次任务为[原生设置窗口与关闭权限下的回归](tasks/20261228-macmini-native-host.md)。分支 `work/macmini-native-host-20261228`，目标 `main`。前次[适配器复核 #2](https://github.com/YuukiAS/Mica-for-macOS/pull/2) 有重叠，独立保留，不合并。
+本次任务为[原生设置窗口与关闭权限下的回归](tasks/20261228-macmini-native-host.md)。分支 `work/macmini-native-host-20261228`，目标 `main`。 [PR #3](https://github.com/YuukiAS/Mica-for-macOS/pull/3) 已开，待复审。前次[适配器复核 #2](https://github.com/YuukiAS/Mica-for-macOS/pull/2) 有重叠，独立保留，不合并。
 
 ### 2026-12-28 原生候选
 
@@ -20,7 +20,6 @@
 
 - REAL_GATE，签名、信任、Finder Sync 和 App Group 必须由用户提供授权。按应用与扩展实际签名验证共享容器、目录授权和菜单。未启用项不得提示授权。
 - REAL_GATE，登录项、输入、通知、真实截图与安装迁移涉及系统权限和既有助手。用户在场后按路线图 Phase 2 逐项对照，在验证回滚和旧助手可恢复后再决定是否替换。此次未安装、未切换旧服务。
-
 - REAL_GATE，需在授权的前台环境验证实际键鼠、全键盘焦点、VoiceOver、选择器和滚动。确认通用页末端操作可达，撤权后各项能读出对应模块和权限。模拟窗口没有前台焦点证据。
 
 ### 资源

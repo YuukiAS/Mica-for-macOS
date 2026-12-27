@@ -1,6 +1,6 @@
 # Mac mini 原生设置窗口与关闭权限下的回归
 
-分支 `work/macmini-native-host-20261228`，目标 `main`，本轮隔离验收已通过。从开工时的 `origin/main`（c9ff6c6）快进到本仓未发布的 `codex/mica-macos-app`（6d2f0c3）。与 [PR #2](https://github.com/YuukiAS/Mica-for-macOS/pull/2) 共享后端和适配器测试，未合并其分支。合入前由统筹对照两份变更，保留 #2 的验收记录。
+分支 `work/macmini-native-host-20261228`，目标 `main`，本轮隔离验收已通过。 [PR #3](https://github.com/YuukiAS/Mica-for-macOS/pull/3) 已开，待复审。从开工时的 `origin/main`（c9ff6c6）快进到本仓未发布的 `codex/mica-macos-app`（6d2f0c3）。与 [PR #2](https://github.com/YuukiAS/Mica-for-macOS/pull/2) 共享后端和适配器测试，未合并其分支。合入前由统筹对照两份变更，保留 #2 的验收记录。
 
 ## 边界
 

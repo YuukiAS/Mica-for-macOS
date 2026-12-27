@@ -21,6 +21,10 @@ Phase 1A 从后端分支的 `bb9d6aa` 开始。共享方案 Mica 面向 macOS 15
 
 ```bash
 python3 scripts/check-native.py
+export HOME="${MICA_BUILD_ROOT:?请先指定外置构建目录}/home"
+export XDG_CACHE_HOME="$MICA_BUILD_ROOT/cache"
+export CLANG_MODULE_CACHE_PATH="$MICA_BUILD_ROOT/swift/clang"
+export SWIFTPM_MODULECACHE_OVERRIDE="$MICA_BUILD_ROOT/swift/modules"
 env -u CFFIXED_USER_HOME bash scripts/verify-app.sh
 ```
 
