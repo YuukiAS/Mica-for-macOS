@@ -57,6 +57,7 @@ extension FileActions {
             let sourceURL: URL
             let destinationURL: URL
             fileprivate let fingerprint: Fingerprint
+            var issue: PendingMove.Issue?
         }
         let entries: [Entry]
         fileprivate let createdFolderURL: URL?
@@ -203,7 +204,13 @@ extension FileActions {
                 item = ItemResult(sourceURL: entry.destinationURL, destinationURL: entry.sourceURL, errorDescription: nil)
             } catch {
                 item = failure(sourceURL: entry.destinationURL, error: error)
-                pending.append(entry)
+                var remaining = entry
+                switch error {
+                case BatchError.changedSinceMove: remaining.issue = .changed
+                case BatchError.originalPathOccupied: remaining.issue = .occupied
+                default: remaining.issue = .unavailable
+                }
+                pending.append(remaining)
             }
             items.append(item)
             didProcess(item)

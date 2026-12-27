@@ -254,6 +254,49 @@ struct Tools: View {
         }
     }
 
+    private func movePanel(_ move: PendingMove) -> some View {
+        let source = model.displayPath(move.source), destination = model.displayPath(move.destination)
+        let first = move.count > 1 ? Words.firstMoveItem.text : ""
+        let label = move.isRetry ? Words.retryNamedMove.format(destination, source, move.count)
+                                 : Words.undoNamedMove.format(source, destination, move.count)
+        let title = move.isRetry ? Words.pendingMoveCount.format(move.count)
+                                 : Words.movedItems.format(move.count, move.source.lastPathComponent)
+        return Panel {
+            HStack(spacing: 12) {
+                Text(title).font(.headline)
+                Spacer()
+                Action(move.isRetry ? .retryUndo : .undoMove) {
+                    model.perform { _ = try await model.backend.performFile(.undoMove(move.id)) }
+                }
+                .disabled(!model.activeTools || model.saving)
+                .accessibilityLabel(first + label)
+            }.padding(.vertical, 8)
+            ForEach(move.items) { item in
+                Divider()
+                VStack(alignment: .leading, spacing: 4) {
+                    if let issue = item.issue {
+                        let message: Words = switch issue {
+                        case .occupied: .moveOccupied
+                        case .changed: .moveChanged
+                        case .unavailable: .moveUnavailable
+                        }
+                        Text(message.text).foregroundStyle(Palette.warning)
+                    }
+                    Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 4) {
+                        GridRow {
+                            Text(Words.moveCurrent.text).foregroundStyle(Palette.muted)
+                            Text(model.displayPath(item.destination)).textSelection(.enabled)
+                        }
+                        GridRow {
+                            Text(Words.moveOriginal.text).foregroundStyle(Palette.muted)
+                            Text(model.displayPath(item.source)).textSelection(.enabled)
+                        }
+                    }.fixedSize(horizontal: false, vertical: true)
+                }.padding(.vertical, 10)
+            }
+        }
+    }
+
     @ViewBuilder private var tasks: some View {
         PageTitle(.task)
         switch model.state.file {
@@ -268,24 +311,21 @@ struct Tools: View {
             Text(SettingsModel.message(error).text).foregroundStyle(Palette.warning)
         case .finished(_, let result):
             if result.cancelled { Text(Words.cancelled.text) }
-            else if !result.failures.isEmpty { Text(Words.someFailed.format(result.failures.count)) }
-            else { Text(Words.finished.text) }
+            else if !result.failures.isEmpty {
+                if !model.state.moves.contains(where: { $0.id == result.undoID && $0.isRetry }) {
+                    Text(Words.someFailed.format(result.failures.count))
+                }
+            }
+            else if !model.state.moves.contains(where: { $0.isRetry }) {
+                Text(Words.finished.text)
+            }
         case nil:
             if model.state.moves.isEmpty && model.archives.isEmpty { Text(Words.unavailable.text) }
         }
         if !model.state.moves.isEmpty {
             if !model.activeTools { Action(.tools) { model.go(.click) } }
-            Panel {
-                ForEach(model.state.moves) { move in
-                    let source = model.displayPath(move.source)
-                    let destination = model.displayPath(move.destination)
-                    Row(Words.movedItems.format(move.count, source), destination) {
-                        Action(.undoMove) { model.perform { _ = try await model.backend.performFile(.undoMove(move.id)) } }
-                            .disabled(!model.activeTools || model.saving)
-                            .accessibilityLabel(Words.undoNamedMove.format(source))
-                            .accessibilityValue(destination)
-                    }
-                }
+            ForEach(model.state.moves) { move in
+                movePanel(move)
             }
         }
         if model.activeTools {

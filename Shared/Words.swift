@@ -271,6 +271,15 @@ enum Words: String, CaseIterable {
     case groupSelection
     case movedItems
     case undoNamedMove
+    case retryNamedMove
+    case firstMoveItem
+    case pendingMoveCount
+    case retryUndo
+    case moveCurrent
+    case moveOriginal
+    case moveOccupied
+    case moveChanged
+    case moveUnavailable
     case recordingReady
     case lostAccess
     case saving

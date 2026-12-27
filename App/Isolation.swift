@@ -58,7 +58,7 @@ enum Isolation {
     static func preflight() {
         guard let mode = env["MICA_INSPECT"],
               ["cold", "workflow", "matrix", "interactive", "review", "recovery",
-               "startupFailure", "navigation", "folders", "badges", "autoQuit", "ctrlWheel", "preferences", "writers", "screenshots"].contains(mode) else { exit(9) }
+               "startupFailure", "navigation", "folders", "badges", "autoQuit", "ctrlWheel", "preferences", "writers", "screenshots", "moves"].contains(mode) else { exit(9) }
         _ = root
         print("ISOLATED_START mode=\(mode)")
         // Bound even a modal run-loop stall to this process.
@@ -141,6 +141,8 @@ enum Isolation {
                 try await autoQuitWorkflow(win, model)
             } else if env["MICA_INSPECT"] == "badges" {
                 try await badgeRecovery(win, model)
+            } else if env["MICA_INSPECT"] == "moves" {
+                try await moveWorkflow(win, model)
             } else if env["MICA_INSPECT"] == "folders" {
                 try await folderWorkflow(win, model)
             } else if env["MICA_INSPECT"] == "navigation" {
@@ -940,6 +942,129 @@ enum Isolation {
         }
         guard !model.prefs.modules.noBadge, model.state.running == peers, setup.guided.isEmpty else { exit(111) }
         print("badges \(phase) off peers=3")
+    }
+
+    private static func moveWorkflow(_ win: NSWindow, _ model: SettingsModel) async throws {
+        win.setFrame(NSRect(x: 60, y: 80, width: 700, height: 520), display: true)
+        let manager = FileManager.default
+        let dir = root.appendingPathComponent("Volumes/Desk", isDirectory: true)
+        let original = dir.appendingPathComponent("New Folder", isDirectory: true)
+        try manager.createDirectory(at: original, withIntermediateDirectories: true)
+        let keep = original.appendingPathComponent("keep.txt")
+        let a = dir.appendingPathComponent("A.txt"), b = dir.appendingPathComponent("B.txt")
+        let c = dir.appendingPathComponent("C.txt")
+        func write(_ value: String, to file: URL) throws {
+            try Data(value.utf8).write(to: file, options: .withoutOverwriting)
+        }
+        func read(_ file: URL) throws -> String { try String(contentsOf: file, encoding: .utf8) }
+        func exists(_ file: URL) -> Bool { manager.fileExists(atPath: file.path) }
+        try write("preserve", to: keep)
+        try write("alpha", to: a)
+        try write("beta", to: b)
+        try write("gamma", to: c)
+        setup.granted = [.folderAccess, .finderExtension]
+        urls = [dir]
+        try await settle()
+        try await click(Words.enable.format(Words.click.text), in: win)
+        for word in [Words.tools, .finderTools, .folders, .choose] {
+            try await click(word.text, in: win)
+        }
+        guard model.page == .folders, model.folders.count == 1, model.activeTools else { exit(200) }
+
+        func move(_ files: [URL]) async throws -> PendingMove {
+            let count = model.state.moves.count
+            try io.moveSelection(in: dir, items: files)
+            let deadline = ContinuousClock.now + .seconds(3)
+            while model.state.moves.count == count {
+                guard ContinuousClock.now < deadline else { exit(201) }
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            try await settle()
+            guard model.page == .task, let move = model.state.moves.first, move.count == files.count,
+                  case let .finished(_, result) = model.state.file, result.undoID == move.id,
+                  result.failures.isEmpty, result.outputs.count == files.count else { exit(202) }
+            return move
+        }
+        let first = try await move([a, b, c])
+        let folder = first.destination.deletingLastPathComponent()
+        let movedB = folder.appendingPathComponent("B.txt"), movedC = folder.appendingPathComponent("C.txt")
+        guard first.source == a, folder.lastPathComponent == "New Folder 2",
+              !exists(a), !exists(b), !exists(c), try read(first.destination) == "alpha",
+              try read(movedB) == "beta", try read(movedC) == "gamma",
+              try read(keep) == "preserve" else { exit(203) }
+
+        // A can return, B's original path is occupied, C was replaced at the destination.
+        try write("other beta", to: b)
+        let displaced = dir.appendingPathComponent("held.txt")
+        try manager.moveItem(at: movedC, to: displaced)
+        try write("changed gamma", to: movedC)
+        func undoLabel(_ move: PendingMove) -> String {
+            let source = model.displayPath(move.source), destination = model.displayPath(move.destination)
+            let prefix = move.count > 1 ? Words.firstMoveItem.text : ""
+            return prefix + (move.isRetry ? Words.retryNamedMove.format(destination, source, move.count)
+                                          : Words.undoNamedMove.format(source, destination, move.count))
+        }
+        func sees(_ text: String) -> Bool {
+            elements(win).contains { $0.label == text || $0.value == text }
+        }
+        try snapshot(win, id: "initial")
+        try await click(undoLabel(first), in: win)
+        guard let partial = model.state.moves.first, partial.id != first.id, partial.count == 2,
+              case let .finished(_, undo) = model.state.file, undo.outputs == [a],
+              undo.failures == [movedB, movedC], try read(a) == "alpha", try read(b) == "other beta",
+              !exists(c), try read(movedB) == "beta", try read(movedC) == "changed gamma" else { exit(204) }
+        guard partial.isRetry, partial.items.map(\.issue) == [.occupied, .changed],
+              sees(Words.moveOccupied.text), sees(Words.moveChanged.text), sees(model.displayPath(movedC)),
+              sees(model.displayPath(c)), !sees(undoLabel(first)) else { exit(207) }
+        try snapshot(win, id: "partial")
+        let second = try await move([b])
+        guard second.source == partial.source, second.destination != movedB,
+              try read(second.destination) == "other beta", !exists(b) else { exit(205) }
+        try snapshot(win, id: "same-source")
+        let labels = actions(win).map(\.0).filter { $0.contains(model.displayPath(b)) }
+        guard labels.count == 2, Set(labels) == [undoLabel(second), undoLabel(partial)],
+              !sees(Words.finished.text), sees(Words.pendingMoveCount.format(2)) else { exit(206) }
+
+        // Retry the older batch, not the newest batch with the same original path.
+        try await click(undoLabel(partial), in: win)
+        guard let pendingC = model.state.moves.first, pendingC.source == c, pendingC.count == 1,
+              model.state.moves.map(\.id) == [pendingC.id, second.id],
+              case let .finished(_, firstRetry) = model.state.file,
+              firstRetry.outputs == [b], firstRetry.failures == [movedC],
+              try read(b) == "beta", try read(second.destination) == "other beta",
+              try read(movedC) == "changed gamma" else { exit(208) }
+        try snapshot(win, id: "targeted")
+        try await click(undoLabel(second), in: win)
+        guard let pendingB = model.state.moves.first, pendingB.items.first?.issue == .occupied,
+              try read(b) == "beta", try read(second.destination) == "other beta" else { exit(209) }
+        let keptB = dir.appendingPathComponent("kept-beta.txt")
+        try manager.moveItem(at: b, to: keptB)
+        io.failures[dir] = .readOnly
+        try await click(undoLabel(pendingB), in: win)
+        guard let denied = model.state.moves.first, denied.items.first?.issue == .unavailable,
+              sees(Words.moveUnavailable.text), !exists(b), try read(second.destination) == "other beta"
+              else { exit(210) }
+        try snapshot(win, id: "read-only")
+        io.failures[dir] = nil
+        try await click(undoLabel(denied), in: win)
+        guard model.state.moves.map(\.id) == [pendingC.id], try read(b) == "other beta",
+              !exists(second.destination), !sees(Words.finished.text) else { exit(211) }
+
+        let keptC = dir.appendingPathComponent("kept-gamma.txt")
+        try manager.moveItem(at: movedC, to: keptC)
+        try manager.moveItem(at: displaced, to: movedC)
+        let added = folder.appendingPathComponent("added.txt")
+        try write("untouched", to: added)
+        try await click(undoLabel(pendingC), in: win)
+        guard model.state.moves.isEmpty, case let .finished(_, restored) = model.state.file,
+              restored.outputs == [c], restored.failures.isEmpty, restored.undoID == nil,
+              !sees(undoLabel(pendingC)), sees(Words.finished.text),
+              try read(a) == "alpha", try read(b) == "other beta", try read(c) == "gamma",
+              try read(keptB) == "beta", try read(keptC) == "changed gamma",
+              try read(keep) == "preserve", try read(added) == "untouched",
+              io.copied == nil, setup.guided.isEmpty else { exit(212) }
+        try snapshot(win, id: "restored")
+        print("moves same source partial occupied replaced targeted read-only retry restored")
     }
 
     private static func folderWorkflow(_ win: NSWindow, _ model: SettingsModel) async throws {

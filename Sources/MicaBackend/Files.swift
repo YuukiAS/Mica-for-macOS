@@ -29,10 +29,21 @@ public enum FileUpdate: Sendable {
 }
 
 public struct PendingMove: Sendable, Identifiable {
+    public enum Issue: Sendable { case occupied, changed, unavailable }
+
+    public struct Item: Sendable, Identifiable {
+        public let source: URL
+        public let destination: URL
+        public let issue: Issue?
+        public var id: URL { destination }
+    }
+
     public let id: UUID
-    public let count: Int
-    public let source: URL
-    public let destination: URL
+    public let items: [Item]
+    public let isRetry: Bool
+    public var count: Int { items.count }
+    public var source: URL { items[0].source }
+    public var destination: URL { items[0].destination }
 }
 
 @MainActor
@@ -368,15 +379,21 @@ final class FinderHost: FeatureService {
             }
             // A batch may have moved some files before cancellation. Preserve
             // the receipt even when its progress stream has already closed.
+            let restoring: Bool
             if case .undoMove(let ticket) = request {
+                restoring = true
                 receipts[ticket] = nil
                 pending.removeAll { $0.id == ticket }
-            }
-            if let receipt = result.receipt, let first = receipt.entries.first {
+            } else { restoring = false }
+            if let receipt = result.receipt, !receipt.entries.isEmpty {
                 let ticket = UUID()
                 receipts[ticket] = receipt
-                pending.insert(.init(id: ticket, count: receipt.entries.count,
-                                     source: first.sourceURL, destination: first.destinationURL), at: 0)
+                // The replacement ticket and its UI describe exactly the same
+                // remaining entries. A later batch must not retarget a retry.
+                let items = receipt.entries.map {
+                    PendingMove.Item(source: $0.sourceURL, destination: $0.destinationURL, issue: $0.issue)
+                }
+                pending.insert(.init(id: ticket, items: items, isRetry: restoring), at: 0)
                 result.undoID = ticket
             }
             movesChanged?(pending)

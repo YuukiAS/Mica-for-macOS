@@ -22,7 +22,7 @@ if [[ "$#" == 0 ]]; then
 elif [[ "$1" != --review ]]; then
     [[ "$#" == 1 ]] || exit 2
     case "$1" in
-        --inspect-only|--navigation-only|--folders-only|--badges-only|--auto-quit-only|--wheel-only|--preferences-only|--writers-only|--screenshots-only) ;;
+        --inspect-only|--navigation-only|--folders-only|--badges-only|--auto-quit-only|--wheel-only|--preferences-only|--writers-only|--screenshots-only|--moves-only) ;;
         *) exit 2 ;;
     esac
 fi
@@ -55,6 +55,13 @@ if [[ "${1:-}" == --review ]]; then
     inspect review review "$@"
     exit
 fi
+case "${1:-}" in
+    ""|--inspect-only|--moves-only)
+        inspect moves moves | tee "$out/moves.log"
+        grep -q '^moves same source .* retry restored$' "$out/moves.log"
+        if [[ "${1:-}" == --moves-only ]]; then exit; fi
+        ;;
+esac
 case "${1:-}" in
     ""|--inspect-only|--screenshots-only)
         inspect screenshots screenshots | tee "$out/screenshots.log"

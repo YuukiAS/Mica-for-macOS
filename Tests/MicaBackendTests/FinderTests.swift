@@ -431,6 +431,57 @@ final class FinderTests: XCTestCase {
         try await r.finish()
     }
 
+    func testMoveRetryRechecksAccessIdentityAndOccupiedPaths() async throws {
+        let rig = Rig()
+        let dir = try rig.folder("Batch")
+        try await rig.start([dir])
+        let names = ["first", "occupied", "edited"]
+        let files = names.map { dir.appendingPathComponent($0) }
+        for file in files {
+            try Data(file.lastPathComponent.utf8).write(to: file, options: .withoutOverwriting)
+        }
+        let context = FinderContext(directory: dir, selection: files, blank: false)
+        let batch = try await rig.app.performFile(.menu("command:moveToNewFolder", context))
+        let first = try XCTUnwrap(batch.undoID)
+        XCTAssertEqual(batch.outputs.count, files.count)
+        rig.volumes.readOnly = true
+        let denied = try await rig.app.performFile(.undoMove(first))
+        XCTAssertTrue(denied.outputs.isEmpty)
+        let retry = try XCTUnwrap(rig.app.state.moves.first)
+        XCTAssertTrue(retry.isRetry)
+        XCTAssertNotEqual(first, retry.id)
+        XCTAssertEqual(retry.items.map(\.issue), [.unavailable, .unavailable, .unavailable])
+
+        rig.volumes.readOnly = false
+        try Data("new occupant".utf8).write(to: files[1], options: .withoutOverwriting)
+        // Same object, different length. A changed size alone is enough to stop.
+        let changed = try XCTUnwrap(batch.outputs.last)
+        let handle = try FileHandle(forWritingTo: changed)
+        try handle.seekToEnd()
+        try handle.write(contentsOf: Data(" elsewhere".utf8))
+        try handle.close()
+        let partial = try await rig.app.performFile(.undoMove(retry.id))
+        XCTAssertEqual(partial.outputs, [files[0]])
+        let remaining = try XCTUnwrap(rig.app.state.moves.first)
+        XCTAssertEqual(remaining.items.map(\.source), Array(files.dropFirst()))
+        XCTAssertEqual(remaining.items.map(\.issue), [.occupied, .changed])
+        XCTAssertEqual(remaining.id, partial.undoID)
+        do { _ = try await rig.app.performFile(.undoMove(retry.id)); XCTFail() }
+        catch BackendError.staleOperation {}
+        XCTAssertEqual(rig.app.state.moves.map(\.id), [remaining.id])
+        let kept = dir.appendingPathComponent("kept")
+        try FileManager.default.moveItem(at: files[1], to: kept)
+        let again = try await rig.app.performFile(.undoMove(remaining.id))
+        XCTAssertEqual(again.outputs, [files[1]])
+        XCTAssertEqual(again.failures, [changed])
+        XCTAssertEqual(rig.app.state.moves.first?.items.map(\.issue), [.changed])
+        XCTAssertEqual(try String(contentsOf: kept, encoding: .utf8), "new occupant")
+        XCTAssertEqual(try String(contentsOf: files[1], encoding: .utf8), "occupied")
+        XCTAssertEqual(try String(contentsOf: changed, encoding: .utf8), "edited elsewhere")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: files[2].path))
+        try await rig.finish()
+    }
+
     func testTapFailureRemovesCutButPreservesFinderTools() async throws {
         let r = Rig()
         let dir = try r.folder("Desktop"), file = try r.folder("Desktop/example")
