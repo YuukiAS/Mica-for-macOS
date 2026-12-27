@@ -4,6 +4,61 @@ import CoreGraphics
 import MicaCore
 import NoBadgeCore
 
+// Only the source of process snapshots and time is synthetic. Requests are
+// recorded and refused so the same process can reopen without being killed.
+@MainActor
+public final class AutoQuitInspection: WindowSource {
+    private var windows: [ProcessKey: Bool] = [:]
+    private var workspace: Callback?
+    private var observers: [ProcessKey: Callback] = [:]
+    private var timers: [UUID: (due: Int, fire: Callback)] = [:]
+    private var now = 0
+    public private(set) var requests: [AutoQuitProcessKey] = []
+    public var watching: Set<AutoQuitProcessKey> { Set(observers.keys) }
+    public var stopped: Bool { workspace == nil && observers.isEmpty && timers.isEmpty }
+
+    public init() {}
+    public func service() -> any FeatureService { AutoQuitService(self, schedule: schedule) }
+
+    public func window(_ key: AutoQuitProcessKey, open: Bool) {
+        if windows.updateValue(open, forKey: key) == nil { workspace?() }
+        else { observers[key]?() }
+    }
+
+    public func exitProcess(_ key: AutoQuitProcessKey) {
+        windows[key] = nil
+        workspace?()
+    }
+
+    public func advance(_ milliseconds: Int) {
+        now += milliseconds
+        for id in timers.filter({ $0.value.due <= now }).keys {
+            timers.removeValue(forKey: id)?.fire()
+        }
+    }
+
+    private func schedule(_ ms: Int, _ fire: @escaping Callback) -> Cancel {
+        let id = UUID()
+        timers[id] = (now + ms, fire)
+        return { [weak self] in self?.timers[id] = nil }
+    }
+
+    func processes() -> Set<ProcessKey> { Set(windows.keys) }
+    func changes(_ notify: @escaping Callback) -> Cancel {
+        workspace = notify
+        return { [weak self] in self?.workspace = nil }
+    }
+    func watch(_ key: ProcessKey, _ notify: @escaping Callback) throws -> Cancel {
+        observers[key] = notify
+        return { [weak self] in self?.observers[key] = nil }
+    }
+    func snapshot(_ key: ProcessKey) throws -> AutoQuitProcessSnapshot {
+        guard let open = windows[key] else { throw BackendError.invalidSnapshot }
+        return .init(key: key, windows: open ? [.init(identifier: "document")] : [])
+    }
+    func terminate(_ key: ProcessKey) -> Bool { requests.append(key); return false }
+}
+
 // Debug adapter for the isolated host. The receiver and the host still exchange
 // versioned files, and use the production scope resolver and command validation.
 @MainActor

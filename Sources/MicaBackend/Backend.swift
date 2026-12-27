@@ -439,7 +439,15 @@ public final class MicaBackend {
             if missing.isEmpty { wanted.insert(key) } else { state.missing[key] = missing }
         }
         state.checked = context.setup
-        for key in keys where !wanted.contains(key) || changed(key, prefs) { await stop(key) }
+        for key in keys where !wanted.contains(key) || changed(key, prefs) {
+            if key == .module(.autoQuit), wanted.contains(key), applied[key] != nil,
+               let quit = services[key] as? AutoQuitService {
+                quit.updateMonitored(prefs.autoQuit.monitored)
+                applied[key] = prefs
+            } else {
+                await stop(key)
+            }
+        }
         for key in keys where wanted.contains(key) && applied[key] == nil {
             guard let service = services[key] else { state.failures[key] = .unavailable; continue }
             let generation = UUID()

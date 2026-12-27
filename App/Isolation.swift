@@ -31,12 +31,16 @@ enum Isolation {
 
     static let setup = Setup()
     static let badges = Service()
+    static let windows = AutoQuitInspection()
     static let io = Inspection(root: root)
     static var cancelSelection = false
     static let area = CaptureArea(display: 0, rect: CGRect(x: 0, y: 0, width: 240, height: 160))
     static var urls: [URL] = []
     static var app: (String, String)? = ("com.colliderli.iina", "IINA")
-    static func name(_ id: String) -> String { id == app?.0 ? (app?.1 ?? id) : id }
+    static func name(_ id: String) -> String {
+        if env["MICA_INSPECT"] == "autoQuit", id == "example.player" { return "Player" }
+        return id == app?.0 ? (app?.1 ?? id) : id
+    }
     static let env = ProcessInfo.processInfo.environment
     static let root: URL = {
         guard let path = env["MICA_TEST_ROOT"], let build = env["MICA_BUILD_ROOT"],
@@ -51,7 +55,7 @@ enum Isolation {
     static func preflight() {
         guard let mode = env["MICA_INSPECT"],
               ["cold", "workflow", "matrix", "interactive", "review", "recovery",
-               "startupFailure", "navigation", "folders", "badges"].contains(mode) else { exit(9) }
+               "startupFailure", "navigation", "folders", "badges", "autoQuit"].contains(mode) else { exit(9) }
         _ = root
         print("ISOLATED_START mode=\(mode)")
         // Bound even a modal run-loop stall to this process.
@@ -79,7 +83,8 @@ enum Isolation {
             if phase == "interrupt" || phase == "disable" { setup.granted.insert(.fullDiskAccess) }
             service = try io.badgeService(seed: phase == "interrupt") { setup.granted.contains(.fullDiskAccess) }
         }
-        return try io.backend(store: store, setup: setup, wheel: Service(), autoQuit: Service(), badges: service)
+        let quit = env["MICA_INSPECT"] == "autoQuit" ? windows.service() : Service()
+        return try io.backend(store: store, setup: setup, wheel: Service(), autoQuit: quit, badges: service)
     }
 
     static func run(_ delegate: ApplicationDelegate, background: Bool) async {
@@ -107,7 +112,9 @@ enum Isolation {
             guard delegate.window === win, win.isVisible else { exit(14) }
             try await settle()
             if env["MICA_INSPECT"] == "interactive" { return }
-            if env["MICA_INSPECT"] == "badges" {
+            if env["MICA_INSPECT"] == "autoQuit" {
+                try await autoQuitWorkflow(win, model)
+            } else if env["MICA_INSPECT"] == "badges" {
                 try await badgeRecovery(win, model)
             } else if env["MICA_INSPECT"] == "folders" {
                 try await folderWorkflow(win, model)
@@ -352,6 +359,75 @@ enum Isolation {
             win.sendEvent(event)
         }
         try await settle()
+    }
+
+    private static func autoQuitWorkflow(_ win: NSWindow, _ model: SettingsModel) async throws {
+        win.setFrame(NSRect(x: 60, y: 80, width: 700, height: 520), display: true)
+        let player = AutoQuitProcessKey(bundleIdentifier: "example.player", processIdentifier: 41)
+        let writer = AutoQuitProcessKey(bundleIdentifier: "example.writer", processIdentifier: 43)
+        let next = AutoQuitProcessKey(bundleIdentifier: player.bundleIdentifier, processIdentifier: 45)
+        let toggle = Words.enable.format(Words.autoQuit.text)
+        setup.granted = [.accessibility]
+        windows.window(player, open: true)
+        windows.window(writer, open: true)
+        try await settle()
+        try await click(toggle, in: win)
+        try await click(Words.list.text, in: win)
+        app = (player.bundleIdentifier, "Player")
+        try await click(Words.addApp.text, in: win)
+        guard windows.watching == [player] else { exit(112) }
+
+        // Reopen just before the deadline, then close again. Adding Writer
+        // halfway through the new delay must not consume or reset it.
+        windows.window(player, open: false)
+        windows.advance(599)
+        windows.window(player, open: true)
+        windows.advance(1)
+        guard windows.requests.isEmpty else { exit(113) }
+        windows.window(player, open: false)
+        windows.advance(300)
+        app = (writer.bundleIdentifier, "Writer")
+        try await click(Words.addApp.text, in: win)
+        try snapshot(win, id: "both")
+        windows.advance(299)
+        guard windows.watching == [player, writer], windows.requests.isEmpty else { exit(114) }
+        windows.advance(1)
+        guard windows.requests == [player] else { exit(115) }
+        windows.window(player, open: false)
+        windows.advance(600)
+        guard windows.requests == [player] else { exit(116) }
+
+        // Excluding one pending process cancels only its own recheck.
+        windows.window(player, open: true)
+        windows.window(player, open: false)
+        windows.window(writer, open: false)
+        try await click(Words.excludeApp.format("Player"), in: win)
+        windows.advance(600)
+        guard windows.requests == [player, writer], windows.watching == [writer] else { exit(117) }
+        try snapshot(win, id: "excluded")
+        try await click(Words.resumeApp.format("Player"), in: win)
+        windows.window(player, open: true)
+        windows.window(player, open: false)
+        windows.advance(599)
+        windows.exitProcess(player)
+        windows.window(next, open: false)
+        windows.advance(601)
+        guard windows.watching == [next, writer], windows.requests == [player, writer] else { exit(118) }
+        windows.window(next, open: true)
+        windows.window(next, open: false)
+        windows.advance(600)
+        guard windows.requests == [player, writer, next] else { exit(119) }
+
+        windows.window(next, open: true)
+        windows.window(next, open: false)
+        try await key(53, character: "\u{1b}", in: win)
+        try await click(toggle, in: win)
+        windows.advance(600)
+        guard windows.stopped, !model.prefs.modules.autoQuit, setup.guided.isEmpty,
+              model.prefs.autoQuit.monitored == [player.bundleIdentifier, writer.bundleIdentifier],
+              windows.requests == [player, writer, next] else { exit(120) }
+        try snapshot(win, id: "disabled")
+        print("autoQuit width=700 delay=600 reopen edit exclude pid refusal disable requests=3")
     }
 
     // Separate application processes reuse only this run's private files.

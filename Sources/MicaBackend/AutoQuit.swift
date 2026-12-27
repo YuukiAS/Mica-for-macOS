@@ -20,7 +20,7 @@ final class AutoQuitService: FeatureService {
     private let schedule: Schedule
     private var machine = AutoQuitStateMachine()
     private var workspace: Cancel?
-    private var observers: [ProcessKey: Cancel] = [:]
+    private var observers: [ProcessKey: (id: UUID, cancel: Cancel)] = [:]
     private var timers: [ProcessKey: Cancel] = [:]
     private var tickets: [ProcessKey: UUID] = [:]
     private var session = UUID()
@@ -47,28 +47,42 @@ final class AutoQuitService: FeatureService {
         workspace?()
         workspace = nil
         for cancel in timers.values { cancel() }
-        for cancel in observers.values { cancel() }
+        let removed = observers
         observers.removeAll()
+        for observer in removed.values { observer.cancel() }
         timers.removeAll()
         tickets.removeAll()
         _ = machine.setEnabled(false)
         report = nil
     }
 
-    private func sync() {
+    func updateMonitored(_ ids: Set<String>) {
+        guard ids != machine.allowlist else { return }
+        // sync detaches removed processes and cancels their scheduled checks.
+        // Preserve the window history and deadline of every retained process.
+        _ = machine.updateAllowlist(ids)
+        sync(refreshExisting: false)
+    }
+
+    private func sync(refreshExisting: Bool = true) {
         let keys = source.processes().filter { machine.allowlist.contains($0.bundleIdentifier) }
         for key in Array(observers.keys) where !keys.contains(key) {
-            observers.removeValue(forKey: key)?()
+            observers.removeValue(forKey: key)?.cancel()
             invalidate(key)
         }
         for key in keys {
-            if observers[key] == nil {
-                let id = session
+            if observers[key] != nil {
+                if !refreshExisting { continue }
+            } else {
+                // Excluding and resuming the same PID creates a new watch
+                // within this service session. Ignore the previous callback.
+                let id = UUID()
                 do {
-                    observers[key] = try source.watch(key) { [weak self] in
-                        guard let self, self.session == id, self.observers[key] != nil else { return }
+                    let cancel = try source.watch(key) { [weak self] in
+                        guard let self, self.observers[key]?.id == id else { return }
                         self.observe(key)
                     }
+                    observers[key] = (id, cancel)
                 } catch BackendError.setup(.accessibility) {
                     report?(.refresh)
                     return

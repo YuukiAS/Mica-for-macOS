@@ -74,6 +74,43 @@ final class LightTests: XCTestCase {
         }
     }
 
+    func testOtherListEditsPreserveDeadlineButReenrollmentRejectsOldObserver() async throws {
+        let source = Windows(), setup = FakeSetup()
+        setup.grants = [.accessibility]
+        let app = makeBackend(FaultStore(), setup, quit: AutoQuitService(source, schedule: source.schedule))
+        let id = source.key.bundleIdentifier
+        try await app.send(.start)
+        try await app.send(.change(.module(.autoQuit, true)))
+        try await app.send(.change(.add(id)))
+        let old = try XCTUnwrap(source.window)
+        source.show(0)
+        let first = try XCTUnwrap(source.ticks.first)
+        let other = "example.other"
+        try await app.send(.change(.add(other)))
+        try await app.send(.change(.exclude(other, true)))
+        try await app.send(.change(.remove(other)))
+        XCTAssertEqual(source.ticks.count, 1)
+        first()
+        XCTAssertEqual(source.quits, [source.key])
+
+        // Re-adding the same PID must not revive the old registration.
+        try await app.send(.change(.exclude(id, true)))
+        XCTAssertNil(source.window)
+        try await app.send(.change(.exclude(id, false)))
+        source.count = 1
+        old()
+        source.show(0)
+        XCTAssertEqual(source.ticks.count, 1)
+        source.show(1)
+        source.show(0)
+        XCTAssertEqual(source.ticks.count, 2)
+        let last = try XCTUnwrap(source.ticks.last)
+        try await app.send(.change(.remove(id)))
+        last()
+        XCTAssertEqual(source.quits, [source.key])
+        try await app.send(.shutdown)
+    }
+
     func testRearmOldTimerPidAndRefusedQuit() async throws {
         let source = Windows(), setup = FakeSetup()
         setup.grants = [.accessibility]

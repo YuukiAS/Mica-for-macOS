@@ -22,7 +22,7 @@ if [[ "$#" == 0 ]]; then
 elif [[ "$1" != --review ]]; then
     [[ "$#" == 1 ]] || exit 2
     case "$1" in
-        --inspect-only|--navigation-only|--folders-only|--badges-only) ;;
+        --inspect-only|--navigation-only|--folders-only|--badges-only|--auto-quit-only) ;;
         *) exit 2 ;;
     esac
 fi
@@ -53,6 +53,13 @@ if [[ "${1:-}" == --review ]]; then
     inspect review review "$@"
     exit
 fi
+case "${1:-}" in
+    ""|--inspect-only|--auto-quit-only)
+        inspect autoQuit autoQuit | tee "$out/auto-quit.log"
+        grep -q '^autoQuit width=700 .* requests=3$' "$out/auto-quit.log"
+        if [[ "${1:-}" == --auto-quit-only ]]; then exit; fi
+        ;;
+esac
 case "${1:-}" in
     ""|--inspect-only|--badges-only)
         for phase in interrupt disable restore clean; do
