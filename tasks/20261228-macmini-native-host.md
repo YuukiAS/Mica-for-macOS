@@ -91,3 +91,9 @@
 - `bfd0f2d` 修前冲突提示重复，缺少重新读取入口。长稿在窄窗中挤走操作行。现将冲突限制在当前编辑器，重新读取须先确认，读取成功后才替换草稿。
 - [专项复验](../docs/APP_ACCEPTANCE.md#归档冲突与恢复)使用 `bash scripts/verify-app.sh --archive-only`。700 × 520 长稿在冲突、取消和损坏归档读取失败后仍保留选区与 320 点滚动位置。820 × 600 短稿也通过。已核对两档窗口。模拟只读后解除并重试，拒绝非 UTF-8 编辑，关闭重开读到最终文本。Python 独立读取主归档和三份备份。
 - 静态检查 284 个文字键，Release 和 Isolation 未签名构建均通过。另跑 `FinderTests.testFileTasksArchiveAndUndo` 和 `bash scripts/verify-app.sh --moves-only`，均通过。未重复完整回归。Finder 选择、权限和条目代选使用替身或绑定，真实系统输入与校验后的并发写入仍待验。
+
+## 归档保存期间的并发写入
+
+- `bb64537` 修前两进程均报成功，抢先完成的一版从主件与两份备份中消失。备份后换入外部版本或原地改写会被覆盖。归档移走后原路径被重新创建。现在从重写前保持原文件锁至替换结束，锁忙、原文件缺失及归档变化分别提示，失败保留原稿和编辑位置。
+- [专项复验](../docs/APP_ACCEPTANCE.md#归档保存期间的并发写入)执行 `bash scripts/verify-app.sh --archive-writers-only`。同版锁忙重试、旧描述符延后取锁、备份前换入、备份后移动或换入、同标识同长度原地改写及备份名抢占共七组通过。独立打开各归档和备份。已查看锁忙、变化、移走和占名的 700 × 520 窗口。
+- 两档 `--archive-only`、`FinderTests.testFileTasksArchiveAndUndo`、287 个文字键、Release 及 Isolation 未签名构建通过。未重跑完整矩阵。暂停点仅在隔离构建内，未操作真实用户文件、系统权限、偏好或 Finder。非协作写入在最后检查与替换之间仍有风险。
