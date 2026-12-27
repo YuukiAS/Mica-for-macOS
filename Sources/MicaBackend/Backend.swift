@@ -16,6 +16,19 @@ public enum Change: Sendable, Equatable {
     case finder(FinderSettings, revision: UInt64)
 }
 
+// Describes the same one-step reversal as undoID, without exposing old
+// preferences, bookmark data or the names of individual applications.
+public struct SettingUndo: Equatable, Sendable {
+    public enum Target: Equatable, Sendable {
+        case module(MicaModuleID), feature(ClickMateFeatureID), login, autoQuitList
+        case managedApps, focus, shortcut(ClickMateFeatureID), output, folders, menu
+    }
+
+    public let id = UUID()
+    public let target: Target
+    public let isRedo: Bool
+}
+
 public struct BackendState: Sendable {
     public internal(set) var preferences = MicaPreferences.defaults
     public internal(set) var started = false
@@ -32,7 +45,8 @@ public struct BackendState: Sendable {
     public internal(set) var recoveryPending = false
     public internal(set) var lastError: BackendError?
     public internal(set) var retryID: UUID?
-    public internal(set) var undoID: UUID?
+    public internal(set) var settingUndo: SettingUndo?
+    public var undoID: UUID? { settingUndo?.id }
 
     public var selectedFeatures: Set<ClickMateFeatureID> {
         Set(ClickMateFeatureID.allCases.filter { preferences.clickMate.features[$0] })
@@ -210,7 +224,7 @@ public final class MicaBackend {
         case .shutdown:
             state.started = false
             watchVolumes(false)
-            state.undoID = nil
+            state.settingUndo = nil
             undo = nil
             for key in Array(applied.keys) { await stop(key) }
             await pending()
@@ -220,10 +234,16 @@ public final class MicaBackend {
         }
         let old = state.preferences
         var value = old
+        var nextUndo: SettingUndo?
         switch action {
-        case .change(let edit): try apply(edit, to: &value)
+        case .change(let edit):
+            let target = try apply(edit, to: &value)
+            nextUndo = SettingUndo(target: target, isRedo: false)
         case .undo(let id):
-            guard state.undoID == id, let undo else { throw BackendError.staleOperation }
+            guard let current = state.settingUndo, current.id == id, let undo else {
+                throw BackendError.staleOperation
+            }
+            nextUndo = SettingUndo(target: current.target, isRedo: !current.isRedo)
             value = undo
             value.revision = old.revision
         case .guide(let requirement):
@@ -251,7 +271,7 @@ public final class MicaBackend {
         if value != old {
             state.preferences = try writer.commit(value, replacing: old)
             undo = old
-            state.undoID = UUID()
+            state.settingUndo = nextUndo
         }
         state.login = setup.login
         let explicitLogin: Bool
@@ -272,35 +292,53 @@ public final class MicaBackend {
         }
     }
 
-    private func apply(_ edit: Change, to value: inout MicaPreferences) throws {
+    private func apply(_ edit: Change, to value: inout MicaPreferences) throws -> SettingUndo.Target {
         switch edit {
-        case let .module(id, on): value.modules[id] = on
-        case let .feature(id, on): value.clickMate.features[id] = on
-        case let .login(on): value.launchAtLogin = on
+        case let .module(id, on):
+            value.modules[id] = on
+            return .module(id)
+        case let .feature(id, on):
+            value.clickMate.features[id] = on
+            return .feature(id)
+        case let .login(on):
+            value.launchAtLogin = on
+            return .login
         case let .add(id):
             guard !id.isEmpty, id != "org.yuukias.mica.macos" else { throw BackendError.invalidConfiguration }
             value.autoQuit.allowlist.insert(id)
+            return .autoQuitList
         case let .exclude(id, off):
             guard value.autoQuit.allowlist.contains(id) else { throw BackendError.staleOperation }
             if off { value.autoQuit.excluded.insert(id) } else { value.autoQuit.excluded.remove(id) }
+            return .autoQuitList
         case let .remove(id):
             value.autoQuit.allowlist.remove(id)
             value.autoQuit.excluded.remove(id)
-        case .badges(let config): value.noBadge = config
+            return .autoQuitList
+        case .badges(let config):
+            let apps = value.noBadge.managedApplications != config.managedApplications
+            let focus = value.noBadge.selectedFocuses != config.selectedFocuses
+            value.noBadge = config
+            if apps && focus { return .module(.noBadge) }
+            return apps ? .managedApps : .focus
         case let .shortcut(feature, shortcut):
             guard shortcut.baseline.isValid, feature != .finderTools else { throw BackendError.invalidConfiguration }
             if feature == .finderCut { value.clickMate.finderCutShortcut = shortcut }
             else { value.clickMate.screenshotShortcut = shortcut }
+            return .shortcut(feature)
         case .output(let settings):
             guard settings.copiesToClipboard || settings.savesToDesktop else { throw BackendError.invalidConfiguration }
             value.clickMate.screenshotSettings = settings
+            return .output
         case let .finder(settings, revision):
             guard Set(settings.folders.map(\.id)).count == settings.folders.count,
                   Set(settings.templates.map(\.id)).count == settings.templates.count,
                   settings.fileTemplates.allSatisfy({ !$0.id.isEmpty && $0.validationError == nil })
             else { throw BackendError.invalidConfiguration }
             guard revision == value.revision else { throw BackendError.staleOperation }
+            let changedFolders = value.clickMate.finder.folders != settings.folders
             value.clickMate.finder = settings
+            return changedFolders ? .folders : .menu
         }
     }
 

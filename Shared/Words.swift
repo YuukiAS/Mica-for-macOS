@@ -42,7 +42,8 @@ enum Words: String, CaseIterable {
     case save
     case remove
     case retry
-    case undo
+    case undoSetting
+    case redoSetting
     case loading
     case edit
     case editUndo

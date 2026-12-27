@@ -3,6 +3,25 @@ import SwiftUI
 import MicaCore
 import MicaBackend
 
+private extension SettingUndo {
+    var label: String {
+        let title: String
+        switch target {
+        case .module(let module): title = module.name.text
+        case .feature(let feature): title = feature.name.text
+        case .login: title = Words.login.text
+        case .autoQuitList: title = Words.autoQuit.text + " " + Words.list.text
+        case .managedApps: title = Words.badges.text + " " + Words.managed.text
+        case .focus: title = Words.badges.text + " " + Words.focus.text
+        case .shortcut(let feature): title = feature.name.text + " " + Words.shortcuts.text
+        case .output: title = Words.output.text
+        case .folders: title = Words.finderTools.text + " " + Words.folderAccess.text
+        case .menu: title = Words.finderTools.text + " " + Words.menuSettings.text
+        }
+        return (isRedo ? Words.redoSetting : Words.undoSetting).format(title)
+    }
+}
+
 struct Modules: View {
     @ObservedObject var model: SettingsModel
 
@@ -26,8 +45,9 @@ struct Modules: View {
         case .screenshots: Screenshots(model: model)
         case .home: EmptyView()
         }
-        if let ticket = model.state.undoID, !model.canUndoFolder, model.page != .task {
-            Action(.undo) { model.send(.undo(ticket)) }
+        if let undo = model.state.settingUndo, !model.canUndoFolder, model.page != .task {
+            Action(title: undo.label) { model.send(.undo(undo.id)) }
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 

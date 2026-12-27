@@ -214,36 +214,37 @@ enum Isolation {
 
         // Header and offscreen rows also have accessibility frames. Test
         // containment in the clip view, not just presence in the AX tree.
-        func visible(_ word: Words) -> Bool {
+        func visible(_ title: String) -> Bool {
             let viewport = scroll.contentView.convert(scroll.contentView.bounds, to: nil)
             return elements(win).contains {
-                $0.enabled && $0.label == word.text && !$0.frame.isEmpty && viewport.contains($0.frame)
+                $0.enabled && $0.label == title && !$0.frame.isEmpty && viewport.contains($0.frame)
             }
         }
-        guard visible(.login), !visible(.quit) else { exit(65) }
+        guard visible(Words.login.text), !visible(Words.quit.text) else { exit(65) }
         try snapshot(win, id: "top")
         try await key(119, character: "\u{f72b}", in: win, flags: .function)
-        guard visible(.quit) else { exit(66) }
+        guard visible(Words.quit.text) else { exit(66) }
         try snapshot(win, id: "end")
         try await key(115, character: "\u{f729}", in: win, flags: .function)
-        guard visible(.login), !visible(.quit) else { exit(67) }
+        guard visible(Words.login.text), !visible(Words.quit.text) else { exit(67) }
 
         // Give the actual login switch local first-responder status without
         // activating a window or modifying macOS keyboard navigation settings.
         guard let toggle = firstToggle(scroll), win.makeFirstResponder(toggle),
               win.firstResponder === toggle else { exit(68) }
         try await key(121, character: "\u{f72d}", in: win, flags: .function)
-        guard visible(.quit), win.firstResponder === toggle else { exit(69) }
+        guard visible(Words.quit.text), win.firstResponder === toggle else { exit(69) }
         try await key(116, character: "\u{f72c}", in: win, flags: .function)
-        guard visible(.login), !visible(.quit), win.firstResponder === toggle else { exit(70) }
+        guard visible(Words.login.text), !visible(Words.quit.text), win.firstResponder === toggle else { exit(70) }
 
+        let undoLogin = Words.undoSetting.format(Words.login.text)
         try await click(Words.login.text, in: win)
-        guard model.prefs.launchAtLogin, setup.login == .registered, !visible(.undo) else { exit(71) }
+        guard model.prefs.launchAtLogin, setup.login == .registered, !visible(undoLogin) else { exit(71) }
         try await wheel(scroll)
-        guard visible(.undo), visible(.quit) else { exit(72) }
+        guard visible(undoLogin), visible(Words.quit.text) else { exit(72) }
         try snapshot(win, id: "wheel")
-        try await click(Words.undo.text, in: win)
-        guard !model.prefs.launchAtLogin, setup.login == .disabled, visible(.quit),
+        try await click(undoLogin, in: win)
+        guard !model.prefs.launchAtLogin, setup.login == .disabled, visible(Words.quit.text),
               setup.checked.isEmpty, setup.guided.isEmpty else { exit(73) }
         print("navigation width=\(width) clicks=4 keys=4 scrolls=1 localFocus=preserved")
         try await click(Words.quit.text, in: win)
@@ -379,6 +380,40 @@ enum Isolation {
             try await settle()
             print("workflow width=\(width) clicks=7 keys=2 scrolls=0")
         }
+        // Undo follows the saved edit across pages. A cancelled picker keeps
+        // that ticket; a newly committed edit replaces the pending redo.
+        win.setFrame(NSRect(x: 60, y: 80, width: 700, height: 520), display: true)
+        try await settle()
+        try await click(Words.enable.format(Words.autoQuit.text), in: win)
+        try await click(Words.scope.text, in: win)
+        guard model.page == .badges, model.prefs.modules.autoQuit,
+              let original = model.state.settingUndo, original.target == .module(.autoQuit),
+              let scroll = (win as? SettingsWindow)?.pageScrollView else { exit(75) }
+        let choice = app
+        app = nil
+        try await click(Words.addApp.text, in: win)
+        app = choice
+        guard model.state.settingUndo == original, model.prefs.noBadge.managedApplications.isEmpty else { exit(76) }
+        try await wheel(scroll)
+        let undoAuto = Words.undoSetting.format(Words.autoQuit.text)
+        try await click(undoAuto, in: win)
+        guard !model.prefs.modules.autoQuit else { exit(77) }
+        try await click(Words.redoSetting.format(Words.autoQuit.text), in: win)
+        guard model.prefs.modules.autoQuit else { exit(78) }
+        try await click(undoAuto, in: win)
+        try await click(Words.addApp.text, in: win)
+        guard !model.prefs.modules.autoQuit,
+              model.prefs.noBadge.managedApplications.map(\.bundleIdentifier) == [id] else { exit(79) }
+        try await wheel(scroll)
+        let managed = Words.badges.text + " " + Words.managed.text
+        try snapshot(win, id: "undo-managed")
+        try await click(Words.undoSetting.format(managed), in: win)
+        guard model.prefs.noBadge.managedApplications.isEmpty, !model.prefs.modules.autoQuit,
+              actions(win).contains(where: { $0.0 == Words.redoSetting.format(managed) }) else { exit(80) }
+        try await key(53, character: "\u{1b}", in: win)
+        guard model.page == .home else { exit(81) }
+        print("workflow cross-module width=700 clicks=8 keys=1 scrolls=2")
+
         // Exercise a row that moves into the attention group after a switch.
         // Each press is sent once, with a postcondition before the next press.
         win.setFrame(NSRect(x: 60, y: 80, width: 820, height: 600), display: true)
@@ -396,7 +431,7 @@ enum Isolation {
         guard model.prefs.clickMate.features.screenshots,
               model.state.missing[.clickMate(.screenshots)] == [.screenRecording],
               model.state.activeFeatures.isEmpty else { exit(58) }
-        try await click(Words.undo.text, in: win)
+        try await click(Words.undoSetting.format(Words.screenshots.text), in: win)
         guard model.state.clickMate == .empty, setup.guided.isEmpty else { exit(59) }
         try snapshot(win, id: "undo-screenshots")
 

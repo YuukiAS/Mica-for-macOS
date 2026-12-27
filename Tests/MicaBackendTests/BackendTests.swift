@@ -133,6 +133,49 @@ final class BackendTests: XCTestCase {
         XCTAssertEqual(second.state.running, [.module(.ctrlWheel)])
     }
 
+    func testUndoTargetFollowsOnlyTheCommittedSetting() async throws {
+        let store = FaultStore()
+        let app = makeBackend(store, FakeSetup())
+        try await app.send(.start)
+        XCTAssertNil(app.state.settingUndo)
+        try await app.send(.change(.module(.autoQuit, true)))
+        let first = try XCTUnwrap(app.state.settingUndo)
+        XCTAssertEqual(first.target, .module(.autoQuit))
+        XCTAssertEqual(first.id, app.state.undoID)
+        XCTAssertFalse(first.isRedo)
+
+        try await app.send(.undo(first.id))
+        let redo = try XCTUnwrap(app.state.settingUndo)
+        XCTAssertTrue(redo.isRedo)
+        XCTAssertEqual(redo.target, first.target)
+        XCTAssertFalse(store.saved.modules.autoQuit)
+        try await app.send(.change(.module(.noBadge, false))) // no change
+        do { try await app.send(.undo(first.id)); XCTFail() } catch {}
+        XCTAssertEqual(app.state.settingUndo, redo)
+        try await app.send(.undo(redo.id))
+        let next = try XCTUnwrap(app.state.settingUndo)
+        XCTAssertEqual(next.target, first.target)
+        XCTAssertFalse(next.isRedo)
+        XCTAssertTrue(store.saved.modules.autoQuit)
+
+        store.reject = true
+        do { try await app.send(.change(.login(true))); XCTFail() } catch {}
+        XCTAssertEqual(app.state.settingUndo, next)
+        store.reject = false
+        try await app.send(.retry(XCTUnwrap(app.state.retryID)))
+        let login = try XCTUnwrap(app.state.settingUndo)
+        XCTAssertEqual(login.target, .login)
+        XCTAssertFalse(login.isRedo)
+        try await app.send(.undo(login.id))
+        try await app.send(.change(.feature(.screenshots, true)))
+        XCTAssertEqual(app.state.settingUndo?.target, .feature(.screenshots))
+        XCTAssertEqual(app.state.settingUndo?.isRedo, false)
+        XCTAssertTrue(store.saved.modules.autoQuit)
+        XCTAssertFalse(store.saved.launchAtLogin)
+        try await app.send(.shutdown)
+        XCTAssertNil(app.state.settingUndo)
+    }
+
     func testWriteFailureRetryUndoAndConcurrency() async throws {
         let store = FaultStore(), setup = FakeSetup(), tap = Probe()
         setup.grants = [.accessibility]

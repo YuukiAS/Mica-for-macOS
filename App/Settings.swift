@@ -57,21 +57,24 @@ struct Row<Actions: View>: View {
 }
 
 struct Action: View {
-    let word: Words
+    let title: String
     let symbol: String?
     let run: () -> Void
     init(_ word: Words, _ symbol: String? = nil, _ run: @escaping () -> Void) {
-        self.word = word
+        self.init(title: word.text, symbol, run)
+    }
+    init(title: String, _ symbol: String? = nil, _ run: @escaping () -> Void) {
+        self.title = title
         self.symbol = symbol
         self.run = run
     }
     var body: some View {
         Button(action: run) {
             HStack(spacing: 5) {
-                Text(word.text)
+                Text(title)
                 if let symbol { Image(systemName: symbol).font(.system(size: 10)).accessibilityHidden(true) }
             }.foregroundStyle(Palette.action).frame(minHeight: 28).contentShape(Rectangle())
-        }.buttonStyle(.plain).accessibilityLabel(word.text)
+        }.buttonStyle(.plain).accessibilityLabel(title)
     }
 }
 
