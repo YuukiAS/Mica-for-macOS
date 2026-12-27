@@ -4,9 +4,16 @@ Phase 1A 从后端分支的 `bb9d6aa` 开始。共享方案 Mica 面向 macOS 15
 
 ## 当前范围
 
-本次静态检查核对了工程引用、共享方案、字典和权限声明。后端原有 139 项，另加 7 项回归，分别覆盖登录撤销后重试、缺少共享容器、损坏命令旁的有效命令、首次监听失败、批量诊断时的书签解析次数、预览票据过期和截图部分输出。移动期间刷新配置和归档条目变更纳入已有测试。完整运行结果待核。
+2026-12-28 在 Mac mini 上验证代码 `dabc914`。Xcode 27.2、Swift 6.4.2、macOS 27.2 SDK，单作业构建。未签名的 Release 和 Isolation 均通过应用与内嵌扩展的包结构及资源检查。只运行了隔离配置。
 
-[场景对照](BACKEND_ACCEPTANCE.md#验收映射)中的六项行为结果单独验收。核对排除 IINA 后的名单、恢复角标后的日志、Finder 工具与截图的独立启停、外置卷身份、重选取消与同项恢复，以及只读目录的路径拷贝和新建限制。签名、生产权限、真实 Finder、系统登录和旧服务切换均未验收。
+| 范围 | 实测结果 |
+| --- | --- |
+| UNIT、FIXTURE、SIMULATED_HOST | SwiftPM 152/152 通过。MicaCore 30、MicaBackend 30、NoBadgeCore 85、ClickMate 7。含 [#2 的 6 项复审回归](https://github.com/YuukiAS/Mica-for-macOS/pull/2#issuecomment-8127815005)。 |
+| 启动和恢复 | 手动启动时四模块均关闭，无权限查询和引导。关窗后后端保持运行，重开复用同一窗口。再次以后台参数启动时不显示窗口，手动重开保留已排除的 IINA。损坏的设置只显示错误和重试，修复隔离文件后可重试进入概览。 |
+| 导航和开关 | 三档宽度都完成 Auto Quit 启用、缺权提示、模拟授权、添加、排除、恢复、移除及 Esc 返回。连续跳转后启用 ClickMate、切换截图、撤销和重开均通过。取消选区回到原页，无截图输出。 |
+| 22 组场景 | 每组 700、820、1024 点宽，600 点高，浅深两色。132/132 通过窗口尺寸、原生可访问树标题和状态检查，另已并排查看窗口内容图。覆盖只读、离线与重连、目录重选、撤权和录屏许可返回。 |
+
+实际运行的是 macOS 应用进程中的 AppKit / SwiftUI 视图。系统服务、权限结果、选择器和输入使用替身或本进程合成事件，证据为 SIMULATED_HOST。修正模拟事件投递后通过，真实点击待验。通用页底部的退出操作需要滚动，前台焦点、VoiceOver、真实滚动和系统交互仍须另验。窗口内容图仅留本机私有区。
 
 ## 串行复验
 
@@ -14,14 +21,16 @@ Phase 1A 从后端分支的 `bb9d6aa` 开始。共享方案 Mica 面向 macOS 15
 
 ```bash
 python3 scripts/check-native.py
-bash scripts/verify-app.sh
+env -u CFFIXED_USER_HOME bash scripts/verify-app.sh
 ```
+
+SwiftPM 使用构建目录下的 HOME、模块缓存和包缓存。冻结的 NoBadge 测试创建独立 UUID 偏好域并在退出时清理。若给整个 SwiftPM 进程另设 CFFIXED_USER_HOME，显式文件路径和系统偏好域可能分离，导致两个临时域测试失败。窗口运行脚本单独为每个隔离宿主设置私有 HOME 和 CFFIXED_USER_HOME。
 
 全套依次执行核心离线测试、Release 构建、隔离构建和打包应用的窗口检查。单独定位故障时可用 `bash scripts/verify-core.sh`、`bash scripts/build-candidate.sh Release unsigned` 和 `bash scripts/build-candidate.sh Isolation unsigned`。共享方案只用本地依赖。Release 产物位于 `$MICA_BUILD_ROOT/xcode/DerivedData/Build/Products/Release/Mica.app`。仅运行带隔离标记的 Debug 产物。普通 Debug 和 Release 会构造生产服务。
 
 隔离驱动在构造服务前注入独立存储、目录权限、输入、剪贴板和合成图像。手动启动与后台重开共用一份临时偏好。窗口流程使用应用内事件，场景矩阵使用受控状态。22 个场景分别检查 700、820、1024 点宽和浅深色，共 132 组。必须逐屏复核实际内容、读序、操作与恢复。隔离选取返回值无法验证系统选择器或真实书签授权。
 
-本机未发现可用的开发签名身份。使用已有的开发证书、匹配的描述文件和双方获准的同一 App Group 后，才可按授权设置 `MICA_DEVELOPMENT_TEAM` 并运行 `bash scripts/build-candidate.sh Release signed`。检查主包、扩展签名与实际权限后，仍需验证系统接受该配置。
+本轮未检查个人签名身份。使用已有的开发证书、匹配的描述文件和双方获准的同一 App Group 后，才可按授权设置 `MICA_DEVELOPMENT_TEAM` 并运行 `bash scripts/build-candidate.sh Release signed`。检查主包、扩展签名与实际权限后，仍需验证系统接受该配置。
 
 ## 单独授权后的实机回归
 
