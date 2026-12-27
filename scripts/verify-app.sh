@@ -22,7 +22,7 @@ if [[ "$#" == 0 ]]; then
 elif [[ "$1" != --review ]]; then
     [[ "$#" == 1 ]] || exit 2
     case "$1" in
-        --inspect-only|--navigation-only|--folders-only|--badges-only|--auto-quit-only|--wheel-only|--preferences-only|--writers-only|--screenshots-only|--moves-only) ;;
+        --inspect-only|--navigation-only|--folders-only|--badges-only|--auto-quit-only|--wheel-only|--preferences-only|--writers-only|--screenshots-only|--moves-only|--archive-only) ;;
         *) exit 2 ;;
     esac
 fi
@@ -55,6 +55,41 @@ if [[ "${1:-}" == --review ]]; then
     inspect review review "$@"
     exit
 fi
+case "${1:-}" in
+    ""|--inspect-only|--archive-only)
+        for width in 700 820; do
+            inspect "archive-$width" archive "$width" | tee "$out/archive-$width.log"
+            grep -q '^archive conflict .* binary scroll .* reopen$' "$out/archive-$width.log"
+            python3 -I - "$out/archive-$width/Volumes/Work" <<'PY'
+from pathlib import Path
+import sys
+import zipfile
+root = Path(sys.argv[1])
+def read_report(path):
+    with zipfile.ZipFile(path) as report:
+        assert report.read("Report/Kept.txt").decode() == "keep me"
+        try:
+            report.read("Report/Raw.bin").decode()
+        except UnicodeDecodeError:
+            pass
+        else:
+            raise SystemExit("Expected the non-text entry to remain unreadable as UTF-8")
+        return report.read("Report/Notes.md").decode()
+archive = root / "Report.zip"
+assert read_report(archive) == "next revision"
+backups = list(root.glob("Report.zip*.bak"))
+assert len(backups) == 3 and read_report(root / "Report.zip.bak") == "first version"
+assert {read_report(path) for path in backups if path.name != "Report.zip.bak"} == {
+    "other writer", "confirmed revision"
+}
+assert (root / "Report/Notes.md").read_text() == "other writer"
+assert not list(root.glob(".*.tmp")) and not list(root.glob(".clickmate-compress-*"))
+print("archive verified final zip and three preserved versions")
+PY
+        done
+        if [[ "${1:-}" == --archive-only ]]; then exit; fi
+        ;;
+esac
 case "${1:-}" in
     ""|--inspect-only|--moves-only)
         inspect moves moves | tee "$out/moves.log"

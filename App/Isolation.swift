@@ -58,7 +58,7 @@ enum Isolation {
     static func preflight() {
         guard let mode = env["MICA_INSPECT"],
               ["cold", "workflow", "matrix", "interactive", "review", "recovery",
-               "startupFailure", "navigation", "folders", "badges", "autoQuit", "ctrlWheel", "preferences", "writers", "screenshots", "moves"].contains(mode) else { exit(9) }
+               "startupFailure", "navigation", "folders", "badges", "autoQuit", "ctrlWheel", "preferences", "writers", "screenshots", "moves", "archive"].contains(mode) else { exit(9) }
         _ = root
         print("ISOLATED_START mode=\(mode)")
         // Bound even a modal run-loop stall to this process.
@@ -141,6 +141,8 @@ enum Isolation {
                 try await autoQuitWorkflow(win, model)
             } else if env["MICA_INSPECT"] == "badges" {
                 try await badgeRecovery(win, model)
+            } else if env["MICA_INSPECT"] == "archive" {
+                try await archiveWorkflow(win, model)
             } else if env["MICA_INSPECT"] == "moves" {
                 try await moveWorkflow(win, model)
             } else if env["MICA_INSPECT"] == "folders" {
@@ -944,6 +946,164 @@ enum Isolation {
         print("badges \(phase) off peers=3")
     }
 
+    private static func archiveWorkflow(_ win: NSWindow, _ model: SettingsModel) async throws {
+        let narrow = CommandLine.arguments.last == "700"
+        win.setFrame(NSRect(x: 60, y: 80, width: narrow ? 700 : 820, height: narrow ? 520 : 600), display: true)
+        let manager = FileManager.default
+        let dir = root.appendingPathComponent("Volumes/Work", isDirectory: true)
+        let source = dir.appendingPathComponent("Report", isDirectory: true)
+        try manager.createDirectory(at: source, withIntermediateDirectories: true)
+        let name = "Report/Notes.md"
+        let notes = dir.appendingPathComponent(name)
+        try Data("first version".utf8).write(to: notes, options: .withoutOverwriting)
+        try Data("keep me".utf8).write(to: source.appendingPathComponent("Kept.txt"), options: .withoutOverwriting)
+        try Data([255, 254, 255]).write(to: source.appendingPathComponent("Raw.bin"), options: .withoutOverwriting)
+        setup.granted = [.folderAccess, .finderExtension]
+        urls = [dir]
+        try await settle()
+        try await click(Words.enable.format(Words.click.text), in: win)
+        for word in [Words.tools, .finderTools, .folders, .choose] {
+            try await click(word.text, in: win)
+        }
+        guard model.activeTools, let content = win.contentView else { exit(220) }
+        func submit(_ command: String, item: URL) async throws -> FileResult {
+            var prior: UUID?
+            if case let .finished(id, _) = model.state.file { prior = id }
+            try io.submitSelection(command, in: dir, items: [item])
+            let deadline = ContinuousClock.now + .seconds(4)
+            while ContinuousClock.now < deadline {
+                if case let .finished(id, result) = model.state.file, id != prior {
+                    try await settle()
+                    return result
+                }
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            throw BackendError.timeout
+        }
+        func control<T: NSView>(_ type: T.Type, in parent: NSView) -> T? {
+            if let match = parent as? T { return match }
+            for child in parent.subviews {
+                if let match = control(type, in: child) { return match }
+            }
+            return nil
+        }
+        func choose(_ entry: String) async throws {
+            // SwiftUI owns the pop-up. Inject only the choice into its
+            // binding and verify the value shown by the real window.
+            guard let draft = model.archives.first, draft.entries.contains(entry),
+                  draft.original == nil else { exit(221) }
+            draft.entry = entry
+            try await settle()
+            guard elements(win).contains(where: {
+                $0.role?.rawValue == "AXPopUpButton" && $0.value == entry
+            }) else { try snapshot(win, id: "picker-value"); exit(222) }
+        }
+        func edit(_ text: String) async throws -> NSTextView {
+            guard let editor = control(NSTextView.self, in: content), editor.isEditable else { exit(223) }
+            editor.insertText(text, replacementRange: NSRange(location: 0, length: editor.string.utf16.count))
+            try await settle()
+            let range = NSRange(location: text.utf16.count > 200 ? text.utf16.count - 12 : 2, length: 4)
+            editor.setSelectedRange(range)
+            editor.scrollRangeToVisible(range)
+            try await settle()
+            return editor
+        }
+        let archive = try await submit("command:compress", item: source)
+        guard let file = archive.outputs.first, file.lastPathComponent == "Report.zip" else { exit(224) }
+        let contents = try await submit("command:editArchive", item: file)
+        guard model.page == .task, let draft = model.archives.first, draft.url == file,
+              contents.entries.contains(name) else { exit(225) }
+        try await choose(name)
+        try await click(Words.readEntry.text, in: win)
+        guard draft.editor == "first version" else { exit(226) }
+        let local = narrow ? (1...32).map { "local draft line \($0)" }.joined(separator: "\n") : "local draft"
+        let editor = try await edit(local)
+        let selected = editor.selectedRange(), scroll = editor.visibleRect.minY
+        try snapshot(win, id: "editing")
+        guard draft.edited, draft.editor == editor.string, !narrow || scroll > 0 else {
+            print("archive editor", draft.edited, draft.editor.count, editor.string.count, selected, editor.visibleRect, editor.frame)
+            exit(227)
+        }
+
+        // The other writer publishes a complete second ZIP, keeping the
+        // first archive at the default backup path.
+        try Data("other writer".utf8).write(to: notes, options: .atomic)
+        let replacement = try await submit("command:compress", item: source)
+        guard let newer = replacement.outputs.first, newer.lastPathComponent == "Report 2.zip",
+              draft.editor == local else { exit(228) }
+        try manager.moveItem(at: file, to: file.appendingPathExtension("bak"))
+        try manager.moveItem(at: newer, to: file)
+        try await click(Words.replace.text, in: win)
+        try snapshot(win, id: "conflict")
+        guard case .failed(_, .changedEntry) = model.state.file, draft.editor == local,
+              draft.edited else { exit(229) }
+        let errors = elements(win).filter { $0.label == Words.changedEntry.text || $0.value == Words.changedEntry.text }
+        func sees(_ text: String) -> Bool {
+            elements(win).contains { $0.label == text || $0.value == text }
+        }
+        func unchanged() -> Bool {
+            draft.edited && draft.conflicted && draft.editor == local &&
+                control(NSTextView.self, in: content) === editor && editor.string == draft.editor &&
+                editor.selectedRange() == selected && abs(editor.visibleRect.minY - scroll) < 1
+        }
+        guard errors.count == 1, !sees(Words.recheck.text), !sees(Words.replace.text),
+              sees(Words.reloadEntry.text), unchanged() else { exit(230) }
+        try await click(Words.reloadEntry.text, in: win)
+        try snapshot(win, id: "confirm")
+        guard sees(Words.confirmReloadEntry.format(name)), unchanged() else { exit(231) }
+        try await click(Words.cancel.text, in: win)
+        guard unchanged(), sees(Words.changedEntry.text) else { exit(232) }
+
+        // Keep the valid archive aside while a failed read is exercised.
+        let held = dir.appendingPathComponent("held.zip")
+        try manager.moveItem(at: file, to: held)
+        try Data("incomplete".utf8).write(to: file, options: .withoutOverwriting)
+        try await click(Words.reloadEntry.text, in: win)
+        try await click(Words.reloadEntry.text, in: win)
+        try snapshot(win, id: "read-failed")
+        guard unchanged(), sees(Words.fileError.text), !sees(Words.finished.text),
+              try String(contentsOf: file, encoding: .utf8) == "incomplete" else { exit(233) }
+        try manager.moveItem(at: file, to: dir.appendingPathComponent("incomplete.txt"))
+        try manager.moveItem(at: held, to: file)
+        try await click(Words.reloadEntry.text, in: win)
+        try await click(Words.reloadEntry.text, in: win)
+        guard draft.editor == "other writer", !draft.conflicted, !draft.edited,
+              !sees(Words.fileError.text), sees(Words.replace.text) else { exit(234) }
+        try snapshot(win, id: "reloaded")
+        let revised = try await edit("confirmed revision")
+        io.failures[dir] = .readOnly
+        try await click(Words.replace.text, in: win)
+        try snapshot(win, id: "read-only")
+        guard draft.problem == .readOnly, draft.edited, revised.string == "confirmed revision",
+              revised.selectedRange() == NSRange(location: 2, length: 4),
+              !sees(Words.finished.text) else { exit(235) }
+        io.failures[dir] = nil
+        try await click(Words.replace.text, in: win)
+        guard draft.original == nil, draft.problem == nil, !draft.edited, sees(Words.finished.text)
+              else { exit(236) }
+        try await click(Words.readEntry.text, in: win)
+        guard draft.editor == "confirmed revision" else { exit(237) }
+        try await click(Words.cancel.text, in: win)
+        try await choose("Report/Raw.bin")
+        try await click(Words.readEntry.text, in: win)
+        guard draft.original == nil, sees(Words.invalidText.text), !sees(Words.finished.text) else { exit(238) }
+        try snapshot(win, id: "binary")
+        try await choose(name)
+        try await click(Words.readEntry.text, in: win)
+        _ = try await edit("next revision")
+        try await click(Words.replace.text, in: win)
+        try await click(Words.done.text, in: win)
+        guard model.archives.isEmpty else { exit(239) }
+        _ = try await submit("command:editArchive", item: file)
+        try await choose(name)
+        try await click(Words.readEntry.text, in: win)
+        guard let reopened = model.archives.first, reopened.id != draft.id,
+              reopened.editor == "next revision", reopened.problem == nil,
+              io.copied == nil, setup.guided.isEmpty else { exit(240) }
+        try snapshot(win, id: "reopened")
+        print("archive conflict cancel read-failed reload read-only save binary scroll", scroll, "reopen")
+    }
+
     private static func moveWorkflow(_ win: NSWindow, _ model: SettingsModel) async throws {
         win.setFrame(NSRect(x: 60, y: 80, width: 700, height: 520), display: true)
         let manager = FileManager.default
@@ -973,7 +1133,7 @@ enum Isolation {
 
         func move(_ files: [URL]) async throws -> PendingMove {
             let count = model.state.moves.count
-            try io.moveSelection(in: dir, items: files)
+            try io.submitSelection("command:moveToNewFolder", in: dir, items: files)
             let deadline = ContinuousClock.now + .seconds(3)
             while model.state.moves.count == count {
                 guard ContinuousClock.now < deadline else { exit(201) }

@@ -181,6 +181,8 @@
   "undoMove": "撤销移动",
   "archive": "编辑归档",
   "readEntry": "读取条目",
+  "reloadEntry": "重新读取",
+  "confirmReloadEntry": "重新读取“%@”会放弃未保存的更改。",
   "entry": "归档条目",
   "replace": "备份并替换",
   "replaceHint": "替换前会备份原归档。开始写入后无法取消。",

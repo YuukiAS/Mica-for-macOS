@@ -307,16 +307,19 @@ struct Tools: View {
                     Action(.cancel) { try? model.backend.cancelFile(id) }
                 }
             }
-        case .failed(_, let error):
-            Text(SettingsModel.message(error).text).foregroundStyle(Palette.warning)
-        case .finished(_, let result):
+        case .failed(let id, let error):
+            if id != model.archiveRequest {
+                Text(SettingsModel.message(error).text).foregroundStyle(Palette.warning)
+            }
+        case .finished(let id, let result):
             if result.cancelled { Text(Words.cancelled.text) }
             else if !result.failures.isEmpty {
                 if !model.state.moves.contains(where: { $0.id == result.undoID && $0.isRetry }) {
                     Text(Words.someFailed.format(result.failures.count))
                 }
             }
-            else if !model.state.moves.contains(where: { $0.isRetry }) {
+            else if (id != model.archiveRequest || !result.outputs.isEmpty),
+                    !model.state.moves.contains(where: { $0.isRetry }) {
                 Text(Words.finished.text)
             }
         case nil:
@@ -349,6 +352,8 @@ final class ArchiveDraft: ObservableObject, Identifiable {
     @Published var original: Data?
     @Published var editor = ""
     @Published var edited = false
+    @Published var problem: Words?
+    @Published var conflicted = false
 
     init(url: URL, entries: [String]) {
         self.url = url
@@ -356,6 +361,8 @@ final class ArchiveDraft: ObservableObject, Identifiable {
     }
 
     func endEditing() {
+        problem = nil
+        conflicted = false
         original = nil
         editor = ""
         edited = false
@@ -366,6 +373,7 @@ private struct ArchivePanel: View {
     @ObservedObject var model: SettingsModel
     @ObservedObject var draft: ArchiveDraft
     @State private var discarding = false
+    @State private var confirmingReload = false
 
     var body: some View {
         Panel {
@@ -378,38 +386,74 @@ private struct ArchivePanel: View {
                     Action(.done) { model.archives.removeAll { $0.id == draft.id } }
                 }
             }
+            if let problem = draft.problem, draft.original == nil {
+                Text(problem.text).foregroundStyle(Palette.warning).padding(.bottom, 6)
+            }
             if let name = draft.entry {
                 if let original = draft.original {
                     TextEditor(text: Binding(get: { draft.editor }, set: {
                         draft.editor = $0
                         draft.edited = true
-                    })).frame(minHeight: 160).accessibilityLabel(Words.entryText.text)
-                    Row(Words.replaceHint.text) {
-                        Action(draft.edited ? .discardDraft : .cancel) {
-                            if draft.edited { discarding = true } else { draft.endEditing() }
+                    })).frame(minHeight: 160, maxHeight: 192).accessibilityLabel(Words.entryText.text)
+                    if confirmingReload {
+                        Row(Words.confirmReloadEntry.format(name)) {
+                            Action(.reloadEntry) {
+                                confirmingReload = false
+                                read(name)
+                            }
+                            Action(.cancel) { confirmingReload = false }
                         }
-                        .confirmationDialog(Words.confirmDiscard.format(name), isPresented: $discarding,
-                                            titleVisibility: .visible) {
-                            Button(Words.discardDraft.text, role: .destructive) { draft.endEditing() }
-                            Button(Words.cancel.text, role: .cancel) {}
-                        }
-                        Action(.replace) { replace(name, original) }.disabled(!draft.edited)
+                    } else {
+                        Row((draft.problem ?? .replaceHint).text) {
+                            Action(draft.edited ? .discardDraft : .cancel) {
+                                if draft.edited { discarding = true } else { draft.endEditing() }
+                            }
+                            .confirmationDialog(Words.confirmDiscard.format(name), isPresented: $discarding,
+                                                titleVisibility: .visible) {
+                                Button(Words.discardDraft.text, role: .destructive) { draft.endEditing() }
+                                Button(Words.cancel.text, role: .cancel) {}
+                            }
+                            if draft.conflicted {
+                                Action(.reloadEntry) { confirmingReload = true }
+                            } else {
+                                Action(.replace) { replace(name, original) }.disabled(!draft.edited)
+                            }
+                        }.foregroundStyle(draft.problem == nil ? Palette.ink : Palette.warning)
                     }
                 } else {
                     Action(.readEntry) { read(name) }
                 }
             }
-        }.disabled(model.saving)
+        }
+        .disabled(model.saving)
+        .onChange(of: draft.entry) { _, _ in draft.problem = nil }
+    }
+
+    private func request(_ action: FileRequest, for name: String, apply: @escaping (FileResult) -> Void) {
+        model.perform {
+            guard draft.entry == name else { return }
+            let id = UUID()
+            model.archiveRequest = id
+            do {
+                let result = try await model.backend.performFile(action, id: id)
+                guard draft.entry == name else { return }
+                apply(result)
+            } catch {
+                if error as? BackendError == .changedEntry { draft.conflicted = true }
+                draft.problem = SettingsModel.message(error)
+            }
+        }
     }
 
     private func read(_ name: String) {
-        model.perform {
-            let result = try await model.backend.performFile(.readEntry(draft.url, name))
-            guard draft.entry == name, let data = result.contents,
-                  let text = String(data: data, encoding: .utf8) else {
-                model.problem = .invalidText
+        request(.readEntry(draft.url, name), for: name) { result in
+            // A failed reload must leave the editor and original observation intact.
+            guard let data = result.contents, let text = String(data: data, encoding: .utf8) else {
+                draft.problem = .invalidText
                 return
             }
+            draft.problem = nil
+            draft.conflicted = false
             draft.editor = text
             draft.original = data
             draft.edited = false
@@ -418,10 +462,7 @@ private struct ArchivePanel: View {
 
     private func replace(_ name: String, _ original: Data) {
         let bytes = Data(draft.editor.utf8)
-        model.perform {
-            guard draft.entry == name else { throw BackendError.staleOperation }
-            _ = try await model.backend.performFile(.replaceEntry(draft.url, name, bytes,
-                                                                   backup: true, expected: original))
+        request(.replaceEntry(draft.url, name, bytes, backup: true, expected: original), for: name) { _ in
             draft.endEditing()
         }
     }

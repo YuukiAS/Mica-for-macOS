@@ -143,11 +143,11 @@ public final class Inspection: FolderSystem, FinderEffects, CutIO, CaptureIO {
     public func stop() { receiver?.stop(); receiver = nil }
 
     #if MICA_ISOLATION
-    public func moveSelection(in directory: URL, items: [URL]) throws {
+    public func submitSelection(_ token: String, in directory: URL, items: [URL]) throws {
         guard let receiver else { throw BackendError.notStarted }
         try receiver.reload()
         let context = FinderContext(directory: directory, selection: items, blank: false)
-        try receiver.submit("command:moveToNewFolder", from: context, sequence: receiver.sequence, current: context)
+        try receiver.submit(token, from: context, sequence: receiver.sequence, current: context)
     }
     #endif
 

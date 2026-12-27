@@ -19,6 +19,7 @@ final class SettingsModel: ObservableObject {
     @Published private(set) var captureProblem: Words?
     @Published var saving = false
     @Published var archives: [ArchiveDraft] = []
+    var archiveRequest: UUID?
     @Published var copied: UUID?
     @Published var diagnostics: [UUID: DirectoryAccess] = [:]
     @Published private(set) var previousGrants: Set<MicaSetupRequirement> = []

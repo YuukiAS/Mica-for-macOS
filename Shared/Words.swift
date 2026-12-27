@@ -183,6 +183,8 @@ enum Words: String, CaseIterable {
     case undoMove
     case archive
     case readEntry
+    case reloadEntry
+    case confirmReloadEntry
     case entry
     case replace
     case replaceHint
