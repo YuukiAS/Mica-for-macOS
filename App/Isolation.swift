@@ -50,7 +50,8 @@ enum Isolation {
 
     static func preflight() {
         guard let mode = env["MICA_INSPECT"],
-              ["cold", "workflow", "matrix", "interactive", "review", "recovery", "startupFailure"].contains(mode) else { exit(9) }
+              ["cold", "workflow", "matrix", "interactive", "review", "recovery",
+               "startupFailure", "navigation"].contains(mode) else { exit(9) }
         _ = root
         print("ISOLATED_START mode=\(mode)")
         // Bound even a modal run-loop stall to this process.
@@ -99,7 +100,9 @@ enum Isolation {
             guard delegate.window === win, win.isVisible else { exit(14) }
             try await settle()
             if env["MICA_INSPECT"] == "interactive" { return }
-            if env["MICA_INSPECT"] == "workflow" {
+            if env["MICA_INSPECT"] == "navigation" {
+                try await navigation(win, model)
+            } else if env["MICA_INSPECT"] == "workflow" {
                 try await workflow(win, model)
             } else if env["MICA_INSPECT"] == "matrix" {
                 try await matrix(win, model)
@@ -165,6 +168,14 @@ enum Isolation {
                 case "close": win.performClose(nil)
                 case "esc": try await key(53, character: "\u{1b}", in: win)
                 case "tab": try await key(48, character: "\t", in: win)
+                case "minimum": win.setFrame(NSRect(x: 60, y: 80, width: 700, height: 520), display: true)
+                case "end": try await key(119, character: "\u{f72b}", in: win, flags: .function)
+                case "home": try await key(115, character: "\u{f729}", in: win, flags: .function)
+                case "pgdn": try await key(121, character: "\u{f72d}", in: win, flags: .function)
+                case "pgup": try await key(116, character: "\u{f72c}", in: win, flags: .function)
+                case "wheel":
+                    guard let scroll = (win as? SettingsWindow)?.pageScrollView else { exit(64) }
+                    try await wheel(scroll)
                 default: try await click(step, in: win)
                 }
             }
@@ -176,6 +187,76 @@ enum Isolation {
                 print("step-\(index) no visible window")
             }
         }
+    }
+
+    // No system event posting. This is delivered to the isolated scroll view only.
+    private static func wheel(_ scroll: NSScrollView) async throws {
+        guard let cg = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1,
+                               wheel1: -900, wheel2: 0, wheel3: 0),
+              let event = NSEvent(cgEvent: cg) else { exit(61) }
+        scroll.scrollWheel(with: event)
+        try await settle()
+    }
+
+    // Each width runs in its own process so the visible Quit action can be
+    // tested through the normal termination path without affecting other apps.
+    private static func navigation(_ win: NSWindow, _ model: SettingsModel) async throws {
+        guard let width = Int(CommandLine.arguments.last ?? ""), [700, 820, 1024].contains(width),
+              model.page == .home, !model.prefs.launchAtLogin else { exit(62) }
+        let expected = NSSize(width: width, height: width == 700 ? 520 : 600)
+        let requested = width == 700 ? NSSize(width: 400, height: 280) : expected
+        win.setFrame(NSRect(x: 60, y: 680 - requested.height, width: requested.width, height: requested.height),
+                     display: true)
+        try await settle()
+        guard win.minSize == NSSize(width: 700, height: 520), win.frame.size == expected else { exit(63) }
+        try await click(Words.general.text, in: win)
+        guard model.page == .general, let scroll = (win as? SettingsWindow)?.pageScrollView else { exit(64) }
+
+        // Header and offscreen rows also have accessibility frames. Test
+        // containment in the clip view, not just presence in the AX tree.
+        func visible(_ word: Words) -> Bool {
+            let viewport = scroll.contentView.convert(scroll.contentView.bounds, to: nil)
+            return elements(win).contains {
+                $0.enabled && $0.label == word.text && !$0.frame.isEmpty && viewport.contains($0.frame)
+            }
+        }
+        guard visible(.login), !visible(.quit) else { exit(65) }
+        try snapshot(win, id: "top")
+        try await key(119, character: "\u{f72b}", in: win, flags: .function)
+        guard visible(.quit) else { exit(66) }
+        try snapshot(win, id: "end")
+        try await key(115, character: "\u{f729}", in: win, flags: .function)
+        guard visible(.login), !visible(.quit) else { exit(67) }
+
+        // Give the actual login switch local first-responder status without
+        // activating a window or modifying macOS keyboard navigation settings.
+        guard let toggle = firstToggle(scroll), win.makeFirstResponder(toggle),
+              win.firstResponder === toggle else { exit(68) }
+        try await key(121, character: "\u{f72d}", in: win, flags: .function)
+        guard visible(.quit), win.firstResponder === toggle else { exit(69) }
+        try await key(116, character: "\u{f72c}", in: win, flags: .function)
+        guard visible(.login), !visible(.quit), win.firstResponder === toggle else { exit(70) }
+
+        try await click(Words.login.text, in: win)
+        guard model.prefs.launchAtLogin, setup.login == .registered, !visible(.undo) else { exit(71) }
+        try await wheel(scroll)
+        guard visible(.undo), visible(.quit) else { exit(72) }
+        try snapshot(win, id: "wheel")
+        try await click(Words.undo.text, in: win)
+        guard !model.prefs.launchAtLogin, setup.login == .disabled, visible(.quit),
+              setup.checked.isEmpty, setup.guided.isEmpty else { exit(73) }
+        print("navigation width=\(width) clicks=4 keys=4 scrolls=1 localFocus=preserved")
+        try await click(Words.quit.text, in: win)
+        try await Task.sleep(for: .seconds(3))
+        exit(74)
+    }
+
+    private static func firstToggle(_ view: NSView) -> NSSwitch? {
+        if let toggle = view as? NSSwitch { return toggle }
+        for child in view.subviews {
+            if let found = firstToggle(child) { return found }
+        }
+        return nil
     }
 
     private static func settle() async throws { try await Task.sleep(for: .milliseconds(180)) }
@@ -249,9 +330,10 @@ enum Isolation {
         try await settle()
     }
 
-    private static func key(_ code: UInt16, character: String, in win: NSWindow) async throws {
+    private static func key(_ code: UInt16, character: String, in win: NSWindow,
+                            flags: NSEvent.ModifierFlags = []) async throws {
         for kind in [NSEvent.EventType.keyDown, .keyUp] {
-            guard let event = NSEvent.keyEvent(with: kind, location: .zero, modifierFlags: [],
+            guard let event = NSEvent.keyEvent(with: kind, location: .zero, modifierFlags: flags,
                 timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: win.windowNumber,
                 context: nil, characters: character, charactersIgnoringModifiers: character,
                 isARepeat: false, keyCode: code) else { throw BackendError.unavailable }

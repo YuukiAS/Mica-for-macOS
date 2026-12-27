@@ -19,7 +19,7 @@ if [[ "$#" == 0 ]]; then
     bash scripts/build-candidate.sh Release unsigned
     ready
     bash scripts/build-candidate.sh Isolation unsigned
-elif [[ "$1" != --review && ( "$#" != 1 || "$1" != --inspect-only ) ]]; then
+elif [[ "$1" != --review && ( "$#" != 1 || ( "$1" != --inspect-only && "$1" != --navigation-only ) ) ]]; then
     exit 2
 fi
 products="$root/xcode/DerivedData/Build/Products"
@@ -49,6 +49,12 @@ if [[ "${1:-}" == --review ]]; then
     inspect review review "$@"
     exit
 fi
+for width in 700 820 1024; do
+    inspect "input-$width" navigation "$width" | tee "$out/input-$width.log"
+    grep -q "^navigation width=$width .*localFocus=preserved$" "$out/input-$width.log"
+    echo "Isolated Quit completed at width=$width"
+done
+if [[ "${1:-}" == --navigation-only ]]; then exit; fi
 inspect failure-manual startupFailure
 inspect failure-background startupFailure --background
 inspect lifecycle cold

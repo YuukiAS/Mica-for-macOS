@@ -22,8 +22,42 @@ enum MicaApp {
 // SwiftUI's onExitCommand needs focus inside its view hierarchy. A window with
 // no focused control must still allow Esc to return one level.
 @MainActor
-private final class SettingsWindow: NSWindow {
+final class SettingsWindow: NSWindow {
     weak var model: SettingsModel?
+
+    // Let controls and field editors handle their own navigation first. The
+    // General page has a single vertical scroll view and no nested lists.
+    override func keyDown(with event: NSEvent) {
+        guard model?.page == .general, attachedSheet == nil, !(firstResponder is NSText),
+              event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty,
+              let scroll = pageScrollView, let document = scroll.documentView else {
+            return super.keyDown(with: event)
+        }
+        let visible = scroll.documentVisibleRect
+        let start = document.bounds.minY
+        let end = max(start, document.bounds.maxY - visible.height)
+        let stride = max(1, visible.height - scroll.verticalPageScroll) * (document.isFlipped ? 1 : -1)
+        let target: CGFloat
+        switch event.keyCode {
+        case 115: target = document.isFlipped ? start : end    // Home
+        case 119: target = document.isFlipped ? end : start    // End
+        case 116: target = visible.minY - stride                // Page Up
+        case 121: target = visible.minY + stride                // Page Down
+        default: return super.keyDown(with: event)
+        }
+        document.scroll(NSPoint(x: visible.minX, y: min(max(start, target), end)))
+    }
+
+    var pageScrollView: NSScrollView? {
+        func find(_ view: NSView) -> NSScrollView? {
+            if let scroll = view as? NSScrollView { return scroll }
+            for child in view.subviews {
+                if let found = find(child) { return found }
+            }
+            return nil
+        }
+        return contentView.flatMap(find)
+    }
 
     override func sendEvent(_ event: NSEvent) {
         if event.type == .keyDown, event.keyCode == 53,
@@ -104,14 +138,18 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
             win.title = Words.settings.text
             win.titleVisibility = .hidden
             win.titlebarAppearsTransparent = true
-            win.minSize = NSSize(width: 700, height: 520)
             win.delegate = self
+            // The hosting view owns the window's size constraints after layout.
+            func hosted<Content: View>(_ content: Content) -> NSView {
+                let root = NSHostingView(rootView: content.frame(minWidth: 700, minHeight: 520))
+                root.safeAreaRegions = []
+                root.sizingOptions = [.minSize]
+                return root
+            }
             if let model {
-                let root = NSHostingView(rootView: Settings(model: model).ignoresSafeArea())
-                root.sizingOptions = []
-                win.contentView = root
+                win.contentView = hosted(Settings(model: model))
             } else {
-                win.contentView = NSHostingView(rootView: Text(Words.loadError.text).padding())
+                win.contentView = hosted(Text(Words.loadError.text).padding())
             }
             win.center()
             window = win
