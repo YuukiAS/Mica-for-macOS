@@ -4,6 +4,58 @@ import CoreGraphics
 import MicaCore
 import NoBadgeCore
 
+// Isolated port for the real feature lifecycle and packet pipeline. No
+// workspace, CGEvent, event tap or system permission queries.
+@MainActor
+public final class WheelInspection: WheelPort {
+    private var pipeline: WheelPipeline?
+    private var interrupted: Callback?
+    private var prior: Callback?
+    public var allowed = false
+    public var failStart = false
+    public private(set) var checks = 0
+    public private(set) var starts = 0
+    public private(set) var requests: [CtrlWheelOutputRequest] = []
+    public private(set) var events: [Bool] = []
+
+    public init() {}
+    public func service() -> any FeatureService { MacWheel(self) }
+
+    var canPost: Bool { checks += 1; return allowed }
+    func start(interrupted: @escaping Callback) async throws {
+        guard !failStart else { throw BackendError.unavailable }
+        starts += 1
+        pipeline = WheelPipeline()
+        self.interrupted = interrupted
+    }
+    func stop() async {
+        pipeline?.stop()
+        pipeline = nil
+        if let interrupted { prior = interrupted }
+        interrupted = nil
+    }
+
+    public func interrupt(late: Bool = false) {
+        if late { prior?(); return }
+        pipeline?.stop()
+        interrupted?()
+    }
+
+    public func send(_ sample: CtrlWheelSample, inverted: Bool = false, destination: Int64 = 0,
+                     release: Bool = false) -> Bool {
+        guard let pipeline else { return false }
+        return pipeline.handle(sample, inverted: inverted, destination: destination, current: {
+            (sample.controlActive && !release, sample.processIdentifier, sample.bundleIdentifier)
+        }) { request in
+            guard pipeline.submit(request, make: { _, down, flags in
+                flags == .maskCommand ? down : nil
+            }, send: { down, _ in events.append(down) }) else { return false }
+            requests.append(request)
+            return true
+        }
+    }
+}
+
 // Only the source of process snapshots and time is synthetic. Requests are
 // recorded and refused so the same process can reopen without being killed.
 @MainActor

@@ -32,6 +32,7 @@ enum Isolation {
     static let setup = Setup()
     static let badges = Service()
     static let windows = AutoQuitInspection()
+    static let scrolling = WheelInspection()
     static let io = Inspection(root: root)
     static var cancelSelection = false
     static let area = CaptureArea(display: 0, rect: CGRect(x: 0, y: 0, width: 240, height: 160))
@@ -55,7 +56,7 @@ enum Isolation {
     static func preflight() {
         guard let mode = env["MICA_INSPECT"],
               ["cold", "workflow", "matrix", "interactive", "review", "recovery",
-               "startupFailure", "navigation", "folders", "badges", "autoQuit"].contains(mode) else { exit(9) }
+               "startupFailure", "navigation", "folders", "badges", "autoQuit", "ctrlWheel"].contains(mode) else { exit(9) }
         _ = root
         print("ISOLATED_START mode=\(mode)")
         // Bound even a modal run-loop stall to this process.
@@ -84,7 +85,8 @@ enum Isolation {
             service = try io.badgeService(seed: phase == "interrupt") { setup.granted.contains(.fullDiskAccess) }
         }
         let quit = env["MICA_INSPECT"] == "autoQuit" ? windows.service() : Service()
-        return try io.backend(store: store, setup: setup, wheel: Service(), autoQuit: quit, badges: service)
+        let wheel = env["MICA_INSPECT"] == "ctrlWheel" ? scrolling.service() : Service()
+        return try io.backend(store: store, setup: setup, wheel: wheel, autoQuit: quit, badges: service)
     }
 
     static func run(_ delegate: ApplicationDelegate, background: Bool) async {
@@ -112,7 +114,9 @@ enum Isolation {
             guard delegate.window === win, win.isVisible else { exit(14) }
             try await settle()
             if env["MICA_INSPECT"] == "interactive" { return }
-            if env["MICA_INSPECT"] == "autoQuit" {
+            if env["MICA_INSPECT"] == "ctrlWheel" {
+                try await wheelWorkflow(win, model)
+            } else if env["MICA_INSPECT"] == "autoQuit" {
                 try await autoQuitWorkflow(win, model)
             } else if env["MICA_INSPECT"] == "badges" {
                 try await badgeRecovery(win, model)
@@ -359,6 +363,117 @@ enum Isolation {
             win.sendEvent(event)
         }
         try await settle()
+    }
+
+    private static func wheelWorkflow(_ win: NSWindow, _ model: SettingsModel) async throws {
+        win.setFrame(NSRect(x: 60, y: 80, width: 700, height: 520), display: true)
+        try await settle()
+        let port = scrolling, feature = MicaFeatureID.module(.ctrlWheel)
+        let toggle = Words.enable.format(Words.wheel.text)
+        var packet = CtrlWheelSample(bundleIdentifier: CtrlWheelTarget.edge.rawValue, processIdentifier: 41,
+            controlActive: true, vertical: 5.5, horizontal: 0, momentum: false, endOfGesture: false,
+            precise: true, time: 1)
+        guard !port.send(packet), port.checks == 0 else { exit(121) }
+        try await click(toggle, in: win)
+        guard model.state.missing[feature] == [.accessibility], port.checks == 0 else { exit(122) }
+        setup.granted = [.accessibility]
+        try await model.backend.send(.change(.module(.autoQuit, true)))
+        try await settle()
+        guard model.state.missing[feature] == nil, model.state.failures[feature] == .unavailable,
+              model.state.running == [.module(.autoQuit)], port.checks > 0, port.starts == 0,
+              !port.send(packet) else { exit(123) }
+        try snapshot(win, id: "posting-blocked")
+        try await click(Words.zoom.text, in: win)
+        guard model.page == .wheel else { exit(125) }
+        port.allowed = true
+        try await click(Words.recheck.text, in: win)
+        guard model.state.running.contains(feature), port.starts == 1 else { exit(124) }
+        try snapshot(win, id: "targets")
+
+        packet.controlActive = false
+        guard !port.send(packet) else { exit(126) }
+        packet.controlActive = true
+        packet.horizontal = 1
+        guard !port.send(packet) else { exit(127) }
+        packet.horizontal = 0
+        packet.bundleIdentifier = "example.other"
+        guard !port.send(packet) else { exit(128) }
+        packet.bundleIdentifier = CtrlWheelTarget.edge.rawValue
+        guard !port.send(packet, destination: 42), port.send(packet), port.requests.isEmpty else { exit(129) }
+        packet.time = 1.01
+        packet.vertical = -0.5
+        guard port.send(packet, inverted: true), port.requests.count == 1 else { exit(130) }
+        packet.vertical = -8
+        packet.time = 1.09
+        guard port.send(packet), port.requests.count == 1 else { exit(131) }
+        packet.time = 1.2
+        packet.momentum = true
+        guard port.send(packet), port.requests.count == 1 else { exit(132) }
+        packet.momentum = false
+        packet.precise = false
+        packet.vertical = 1
+        guard port.send(packet, inverted: true) else { exit(133) }
+        packet.time = 1.4
+        guard !port.send(packet, release: true) else { exit(134) }
+        packet.time = 1.41
+        guard port.send(packet) else { exit(135) }
+        packet.bundleIdentifier = CtrlWheelTarget.acrobat.rawValue
+        packet.processIdentifier = 43
+        packet.precise = true
+        packet.vertical = -4
+        guard port.send(packet), port.requests.count == 3 else { exit(136) }
+        packet.vertical = -0.5
+        packet.time = 1.42
+        guard port.send(packet), port.requests.map(\.keyIntent.key) == [.equal, .minus, .equal, .minus],
+              port.requests.map(\.processIdentifier) == [41, 41, 41, 43],
+              port.requests.allSatisfy(\.keyIntent.commandModifierOnly),
+              port.events == Array(repeating: [true, false], count: 4).flatMap({ $0 }) else { exit(137) }
+
+        port.interrupt()
+        port.interrupt()
+        try await settle()
+        guard port.starts == 2, model.state.running.contains(feature) else { exit(138) }
+        port.allowed = false
+        port.interrupt()
+        try await settle()
+        guard model.state.failures[feature] == .unavailable, model.state.missing[feature] == nil,
+              !port.send(packet), port.starts == 2, model.state.running == [.module(.autoQuit)] else { exit(139) }
+        port.allowed = true
+        port.failStart = true
+        model.refresh()
+        try await settle()
+        guard model.state.failures[feature] == .unavailable, !port.send(packet) else { exit(140) }
+        try snapshot(win, id: "unavailable")
+        port.failStart = false
+        try await click(Words.recheck.text, in: win)
+        try await key(53, character: "\u{1b}", in: win)
+        guard model.page == .home, port.starts == 3 else { exit(141) }
+        try await click(toggle, in: win)
+        let checks = port.checks
+        port.interrupt(late: true)
+        model.refresh()
+        try await settle()
+        guard !model.prefs.modules.ctrlWheel, !port.send(packet), port.checks == checks else { exit(142) }
+        try await click(toggle, in: win)
+        port.interrupt(late: true)
+        try await settle()
+        packet.vertical = 4.5
+        packet.time = 2
+        guard port.starts == 4, port.send(packet), port.requests.count == 5,
+              port.requests.last?.keyIntent.key == .equal, setup.guided.isEmpty else { exit(143) }
+        setup.granted.remove(.accessibility)
+        model.refresh()
+        try await settle()
+        guard model.state.missing[feature] == [.accessibility], !port.send(packet),
+              model.state.failures[feature] == nil else { exit(144) }
+        setup.granted.insert(.accessibility)
+        model.refresh()
+        try await settle()
+        port.interrupt(late: true)
+        try await settle()
+        guard model.state.running.contains(feature), port.starts == 5, port.events.count == 10,
+              setup.guided.isEmpty else { exit(145) }
+        print("ctrlWheel width=700 preflight precise discrete inverted release retry stale revoke pairs=5")
     }
 
     private static func autoQuitWorkflow(_ win: NSWindow, _ model: SettingsModel) async throws {

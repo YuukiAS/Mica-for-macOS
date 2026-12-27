@@ -22,7 +22,7 @@ if [[ "$#" == 0 ]]; then
 elif [[ "$1" != --review ]]; then
     [[ "$#" == 1 ]] || exit 2
     case "$1" in
-        --inspect-only|--navigation-only|--folders-only|--badges-only|--auto-quit-only) ;;
+        --inspect-only|--navigation-only|--folders-only|--badges-only|--auto-quit-only|--wheel-only) ;;
         *) exit 2 ;;
     esac
 fi
@@ -53,6 +53,13 @@ if [[ "${1:-}" == --review ]]; then
     inspect review review "$@"
     exit
 fi
+case "${1:-}" in
+    ""|--inspect-only|--wheel-only)
+        inspect ctrlWheel ctrlWheel | tee "$out/ctrl-wheel.log"
+        grep -q '^ctrlWheel width=700 .* pairs=5$' "$out/ctrl-wheel.log"
+        if [[ "${1:-}" == --wheel-only ]]; then exit; fi
+        ;;
+esac
 case "${1:-}" in
     ""|--inspect-only|--auto-quit-only)
         inspect autoQuit autoQuit | tee "$out/auto-quit.log"

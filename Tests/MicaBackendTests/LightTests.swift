@@ -1,5 +1,6 @@
 import Foundation
 import ApplicationServices
+import Carbon.HIToolbox
 import MicaCore
 import XCTest
 @testable import MicaBackend
@@ -158,8 +159,62 @@ final class LightTests: XCTestCase {
         XCTAssertNil(source.app)
     }
 
+    func testWheelKeyPairIsPreparedBeforePostingAndReentryPassesThrough() {
+        let pipeline = WheelPipeline()
+        let edge = CtrlWheelTarget.edge.rawValue
+        let sample = CtrlWheelSample(bundleIdentifier: edge, processIdentifier: 12, controlActive: true,
+            vertical: -1, horizontal: 0, momentum: false, endOfGesture: false, precise: false, time: 1)
+        let current: () -> (Bool, Int32, String?) = { (true, 12, edge) }
+        var posted = [Bool]()
+        for missing in [true, false] {
+            XCTAssertFalse(pipeline.handle(sample, current: current) { request in
+                pipeline.submit(request, make: { _, down, _ in down == missing ? nil : down },
+                                send: { down, _ in posted.append(down) })
+            })
+        }
+        XCTAssertTrue(posted.isEmpty)
+        XCTAssertTrue(pipeline.handle(sample, current: current) { request in
+            pipeline.submit(request, make: { code, down, flags in
+                XCTAssertEqual(code, CGKeyCode(kVK_ANSI_Minus))
+                XCTAssertEqual(flags, .maskCommand)
+                return down
+            }) { down, pid in
+                XCTAssertEqual(pid, 12)
+                posted.append(down)
+                if down {
+                    XCTAssertFalse(pipeline.handle(sample, current: current) { _ in XCTFail(); return true })
+                    pipeline.stop()
+                }
+            }
+        })
+        XCTAssertEqual(posted, [true, false])
+        XCTAssertFalse(pipeline.handle(sample, current: current) { _ in XCTFail(); return true })
+    }
+
+    func testRejectedWheelOutputDoesNotThrottleTheNextValidPacket() {
+        let edge = CtrlWheelTarget.edge.rawValue
+        let current: () -> (Bool, Int32, String?) = { (true, 12, edge) }
+        for reason in ["release", "pid", "bundle", "creation"] {
+            let pipeline = WheelPipeline()
+            var sample = CtrlWheelSample(bundleIdentifier: edge, processIdentifier: 12, controlActive: true,
+                vertical: 1, horizontal: 0, momentum: false, endOfGesture: false, precise: false, time: 1)
+            let latest: (Bool, Int32, String?) = (reason != "release", reason == "pid" ? 13 : 12,
+                                                 reason == "bundle" ? "other" : edge)
+            XCTAssertFalse(pipeline.handle(sample, current: { latest }) { _ in
+                XCTAssertEqual(reason, "creation")
+                return false
+            })
+            var outputs = [CtrlWheelCommandKey]()
+            sample.time = 1.01
+            XCTAssertTrue(pipeline.handle(sample, current: current) { outputs.append($0.keyIntent.key); return true })
+            XCTAssertEqual(outputs, [.equal], reason)
+            sample.time = 1.02
+            XCTAssertTrue(pipeline.handle(sample, current: current) { _ in XCTFail("Cooldown lost"); return true })
+        }
+    }
+
     func testOutputRequiresFreshFocusAndControl() async {
-        var pipeline = WheelPipeline()
+        let pipeline = WheelPipeline()
         let edge = CtrlWheelTarget.edge.rawValue
         var sample = CtrlWheelSample(bundleIdentifier: edge, processIdentifier: 12, controlActive: true,
             vertical: 6, horizontal: 0, momentum: false, endOfGesture: false, precise: true, time: 5)

@@ -367,6 +367,7 @@ public final class MicaBackend {
         guard let previous = applied[id] else { return true }
         let a = previous.clickMate, b = p.clickMate
         switch id {
+        case .module(.ctrlWheel): return (services[id] as? MacWheel)?.interrupted == true
         case .module(.autoQuit): return previous.autoQuit != p.autoQuit
         case .module(.noBadge): return previous.noBadge != p.noBadge
         case .clickMate(.finderTools): return a.finder != b.finder || a.features.finderCut != b.features.finderCut
@@ -436,6 +437,13 @@ public final class MicaBackend {
                 context.setup.setStatus(setup.status(need, preferences: prefs), for: need)
             }
             let missing = context.setup.unsatisfied(in: key.requiredSetup)
+            // A failed posting preflight does not imply AX is missing.
+            // Keep the failure local to zoom and leave Auto Quit running.
+            if key == .module(.ctrlWheel), missing.isEmpty,
+               let wheel = services[key] as? MacWheel, !wheel.canPost {
+                state.failures[key] = .unavailable
+                continue
+            }
             if missing.isEmpty { wanted.insert(key) } else { state.missing[key] = missing }
         }
         state.checked = context.setup
