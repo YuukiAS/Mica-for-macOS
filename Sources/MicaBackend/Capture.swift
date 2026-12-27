@@ -201,6 +201,22 @@ struct MacCapture: CaptureIO {
 
     func output(_ image: CGImage, settings: ClickMateScreenshotSettings) throws -> URL? {
         guard CGPreflightScreenCaptureAccess() else { throw BackendError.setup(.screenRecording) }
+        return try CaptureOutput.write(image, settings: settings, destination: {
+            let desktop = try FileManager.default.url(for: .desktopDirectory, in: .userDomainMask,
+                                                      appropriateFor: nil, create: false)
+            return desktop.appendingPathComponent("Mica-\(UUID().uuidString).png")
+        }, copy: { data in
+            let board = NSPasteboard.general
+            board.clearContents()
+            return board.setData(data, forType: .png)
+        })
+    }
+}
+
+@MainActor
+enum CaptureOutput {
+    static func write(_ image: CGImage, settings: ClickMateScreenshotSettings,
+                      destination: () throws -> URL, copy: (Data) -> Bool) throws -> URL? {
         let data = NSMutableData()
         guard let encoder = CGImageDestinationCreateWithData(data, UTType.png.identifier as CFString, 1, nil)
         else { throw BackendError.capture }
@@ -208,15 +224,14 @@ struct MacCapture: CaptureIO {
         guard CGImageDestinationFinalize(encoder) else { throw BackendError.capture }
         var saved: URL?
         if settings.savesToDesktop {
-            let desktop = try FileManager.default.url(for: .desktopDirectory, in: .userDomainMask, appropriateFor: nil, create: false)
-            let file = desktop.appendingPathComponent("Mica-\(UUID().uuidString).png")
-            try (data as Data).write(to: file, options: .withoutOverwriting)
-            saved = file
+            do {
+                let file = try destination()
+                try (data as Data).write(to: file, options: .withoutOverwriting)
+                saved = file
+            } catch { throw BackendError.captureSave }
         }
         if settings.copiesToClipboard {
-            let board = NSPasteboard.general
-            board.clearContents()
-            guard board.setData(data as Data, forType: .png) else {
+            guard copy(data as Data) else {
                 if let saved { throw CapturePartialOutput(saved: saved) }
                 throw BackendError.clipboard
             }

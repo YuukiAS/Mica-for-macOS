@@ -11,6 +11,7 @@ private final class Pixels: CaptureIO {
     var shift = 0
     var fail = false
     var savedBeforeFailure: URL?
+    var outputError: BackendError?
 
     func register(_ shortcut: ClickMateKeyboardShortcut, invoke: @escaping Callback) throws -> Cancel {
         hotkey = invoke
@@ -37,6 +38,7 @@ private final class Pixels: CaptureIO {
 
     func output(_ image: CGImage, settings: ClickMateScreenshotSettings) throws -> URL? {
         outputs.append(image.height)
+        if let outputError { throw outputError }
         if let savedBeforeFailure { throw CapturePartialOutput(saved: savedBeforeFailure) }
         return nil
     }
@@ -44,6 +46,32 @@ private final class Pixels: CaptureIO {
 
 @MainActor
 final class CaptureTests: XCTestCase {
+    func testRetryRequiresTheSameUnconsumedPreview() async throws {
+        let io = Pixels(), service = CaptureService(io)
+        try await service.start(.defaults) { _ in }
+        let area = CaptureArea(display: 1, rect: .init(x: 0, y: 0, width: 96, height: 160))
+        guard case let .preview(first) = try await service.run(.preview(area)) else { return XCTFail() }
+        io.outputError = .clipboard
+        do { _ = try await service.run(.confirm(first)); XCTFail() } catch BackendError.clipboard {}
+        XCTAssertEqual(service.status, .preview(first))
+        XCTAssertNotNil(service.preview)
+        _ = try await service.run(.cancel)
+        XCTAssertNil(service.preview)
+        guard case let .preview(next) = try await service.run(.preview(area)) else { return XCTFail() }
+        do { _ = try await service.run(.confirm(first)); XCTFail() } catch BackendError.staleOperation {}
+        XCTAssertEqual(service.status, .preview(next))
+        io.outputError = .captureSave
+        do { _ = try await service.run(.confirm(next)); XCTFail() } catch BackendError.captureSave {}
+        XCTAssertEqual(service.status, .preview(next))
+        io.outputError = nil
+        _ = try await service.run(.confirm(next))
+        XCTAssertEqual(service.status, .saved(nil))
+        XCTAssertNil(service.preview)
+        do { _ = try await service.run(.confirm(next)); XCTFail() } catch BackendError.staleOperation {}
+        XCTAssertEqual(io.outputs, [160, 160, 160])
+        try await service.stop()
+    }
+
     func testPartialOutputConsumesPreviewTicket() async throws {
         let io = Pixels(), setup = FakeSetup()
         let app = makeBackend(FaultStore(), setup, shots: CaptureService(io))

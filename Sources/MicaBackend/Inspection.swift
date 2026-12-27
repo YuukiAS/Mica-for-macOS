@@ -213,7 +213,18 @@ public final class Inspection: FolderSystem, FinderEffects, CutIO, CaptureIO {
     func install(_ handle: @escaping (KeyboardShortcut) -> Bool, failure: @escaping Callback) throws -> Cancel { {} }
     func post(move: Bool) throws { throw BackendError.unavailable }
     func register(_ shortcut: ClickMateKeyboardShortcut, invoke: @escaping Callback) throws -> Cancel { {} }
+    #if MICA_ISOLATION
+    public var syntheticFrame: CGImage?
+    public var screenshotName = "single"
+    public var rejectImageCopy = false
+    public private(set) var clipboardPNG: Data?
+    public func screenshotService() -> any FeatureService { CaptureService(self) }
+    #endif
+
     func frame(_ area: CaptureArea) async throws -> CGImage {
+        #if MICA_ISOLATION
+        if let syntheticFrame { return syntheticFrame }
+        #endif
         guard let context = CGContext(data: nil, width: 240, height: 160, bitsPerComponent: 8,
                                       bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
                                       bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else {
@@ -228,6 +239,18 @@ public final class Inspection: FolderSystem, FinderEffects, CutIO, CaptureIO {
     }
     func output(_ image: CGImage, settings: ClickMateScreenshotSettings) throws -> URL? {
         outputCount += 1
+        #if MICA_ISOLATION
+        if syntheticFrame != nil {
+            return try CaptureOutput.write(image, settings: settings, destination: {
+                guard ["single", "long", "last"].contains(screenshotName) else { throw BackendError.capture }
+                return root.appendingPathComponent(screenshotName + ".png")
+            }, copy: { data in
+                guard !rejectImageCopy else { return false }
+                clipboardPNG = data
+                return true
+            })
+        }
+        #endif
         return nil
     }
 }

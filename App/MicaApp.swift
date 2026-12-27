@@ -163,6 +163,13 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
         #endif
     }
 
+    func windowWillClose(_ notification: Notification) {
+        guard let closing = notification.object as? NSWindow, closing === window, let model,
+              case .preview = model.backend.state.capture else { return }
+        // Closing a pending preview discards that image, not the running service.
+        model.capture(.cancel)
+    }
+
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { model == nil }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {

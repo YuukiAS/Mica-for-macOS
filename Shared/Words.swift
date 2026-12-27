@@ -216,6 +216,7 @@ enum Words: String, CaseIterable {
     case selection
     case timeout
     case captureError
+    case captureSaveError
     case fileError
     case failed
     case finderMenu

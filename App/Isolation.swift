@@ -1,6 +1,8 @@
 #if MICA_ISOLATION
 import AppKit
 import SwiftUI
+import ImageIO
+import UniformTypeIdentifiers
 import MicaBackend
 import MicaCore
 
@@ -56,7 +58,7 @@ enum Isolation {
     static func preflight() {
         guard let mode = env["MICA_INSPECT"],
               ["cold", "workflow", "matrix", "interactive", "review", "recovery",
-               "startupFailure", "navigation", "folders", "badges", "autoQuit", "ctrlWheel", "preferences", "writers"].contains(mode) else { exit(9) }
+               "startupFailure", "navigation", "folders", "badges", "autoQuit", "ctrlWheel", "preferences", "writers", "screenshots"].contains(mode) else { exit(9) }
         _ = root
         print("ISOLATED_START mode=\(mode)")
         // Bound even a modal run-loop stall to this process.
@@ -77,6 +79,11 @@ enum Isolation {
         if env["MICA_INSPECT"] == "startupFailure" { throw BackendError.unavailable }
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         let store = FileMicaPreferencesStore(fileURL: root.appendingPathComponent("prefs.json"))
+        if env["MICA_INSPECT"] == "screenshots" {
+            setup.granted = [.screenRecording]
+            return MicaBackend(store: store, setup: setup, wheel: Service(), autoQuit: Service(),
+                badges: badges, finder: Service(), cut: Service(), screenshots: io.screenshotService())
+        }
         if env["MICA_INSPECT"] == "writers" { setup.granted = [.accessibility] }
         if env["MICA_INSPECT"] == "preferences" {
             setup.granted = [.accessibility]
@@ -122,7 +129,9 @@ enum Isolation {
             guard delegate.window === win, win.isVisible else { exit(14) }
             try await settle()
             if env["MICA_INSPECT"] == "interactive" { return }
-            if env["MICA_INSPECT"] == "writers" {
+            if env["MICA_INSPECT"] == "screenshots" {
+                try await screenshots(win, model, delegate)
+            } else if env["MICA_INSPECT"] == "writers" {
                 try await competingWriters(win, model)
             } else if env["MICA_INSPECT"] == "preferences" {
                 try await preferencesWorkflow(win, model)
@@ -375,6 +384,157 @@ enum Isolation {
             win.sendEvent(event)
         }
         try await settle()
+    }
+
+    // Decode the saved PNG and check the red, green and blue landmarks
+    // in order. Never consult the system pasteboard.
+    private static func checkShot(_ data: Data?, height: Int) throws {
+        guard let data, let source = CGImageSourceCreateWithData(data as CFData, nil),
+              CGImageSourceGetType(source) as String? == UTType.png.identifier,
+              let bitmap = NSBitmapImageRep(data: data), bitmap.pixelsWide == 240,
+              bitmap.pixelsHigh == height else { exit(170) }
+        for (index, y) in [24, 128, 232].enumerated() where y < height {
+            guard let color = bitmap.colorAt(x: 44, y: y)?.usingColorSpace(.deviceRGB) else { exit(171) }
+            let components = [color.redComponent, color.greenComponent, color.blueComponent]
+            guard components[index] > 0.75, components.enumerated().allSatisfy({
+                $0.offset == index || $0.element < 0.35
+            }) else { exit(172) }
+        }
+    }
+
+    private static func screenshots(_ win: NSWindow, _ model: SettingsModel, _ delegate: ApplicationDelegate) async throws {
+        win.setFrame(NSRect(x: 60, y: 80, width: 820, height: 600), display: true)
+        try await settle()
+        let file = root.appendingPathComponent("single.png"), long = root.appendingPathComponent("long.png")
+        let last = root.appendingPathComponent("last.png")
+        guard let context = CGContext(data: nil, width: 240, height: 256, bitsPerComponent: 8,
+                bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { exit(173) }
+        // Three independently recognizable bands and a non-repeating scanline
+        // pattern, cropped at 0, 48 and 96 to make 112-row overlaps.
+        for row in 0..<256 {
+            let shade = CGFloat((row * 113 + row * row * 11) % 256) / 256
+            context.setFillColor(gray: shade, alpha: 1)
+            context.fill(CGRect(x: 0, y: 255 - row, width: 240, height: 1))
+        }
+        for (index, color) in [NSColor.red, .green, .blue].enumerated() {
+            context.setFillColor(color.cgColor)
+            for bar in 0...index {
+                context.fill(CGRect(x: 20 + 63 * bar, y: 216 - 104 * index, width: 50, height: 32))
+            }
+        }
+        guard let original = context.makeImage() else { exit(174) }
+        func frame(_ offset: Int) throws {
+            guard let image = original.cropping(to: CGRect(x: 0, y: offset, width: 240, height: 160)) else { exit(175) }
+            io.syntheticFrame = image
+        }
+        func sees(_ word: Words) -> Bool {
+            elements(win).contains { $0.label == word.text || $0.value == word.text }
+        }
+        func press(_ word: Words) async throws {
+            try await click(word.text, in: win)
+            if [.single, .scrollShot, .nextFrame].contains(word) { try await settle() }
+            guard win.isVisible else { exit(176) }
+        }
+
+        try frame(0)
+        try await click(Words.enable.format(Words.click.text), in: win)
+        try await press(.tools)
+        try await press(.screenshots)
+        try await press(.shotSettings)
+        guard model.page == .screenshots, model.state.activeFeatures == [.screenshots],
+              model.prefs.clickMate.screenshotSettings.copiesToClipboard else { exit(177) }
+        io.rejectImageCopy = true
+        try await press(.single)
+        guard case let .preview(ticket) = model.state.capture, io.outputCount == 0 else { exit(178) }
+        try await press(.confirmShot)
+        guard sees(.clipError), model.state.capture == .preview(ticket), io.clipboardPNG == nil else { exit(179) }
+        try snapshot(win, id: "copy-failed")
+        io.rejectImageCopy = false
+        try await press(.retry)
+        try checkShot(io.clipboardPNG, height: 160)
+        try snapshot(win, id: "copy-retry")
+        guard model.state.capture == .saved(nil), sees(.saved), !sees(.clipError) else { exit(180) }
+
+        try await press(.desktop)
+        io.rejectImageCopy = true
+        try await press(.single)
+        try await press(.confirmShot)
+        guard model.state.capture == .partial(file), sees(.partialOutput), !sees(.retry),
+              elements(win).contains(where: { $0.value == file.path || $0.label == file.path }),
+              model.backend.previewImage == nil else { exit(181) }
+        try checkShot(Data(contentsOf: file), height: 160)
+        try snapshot(win, id: "partial")
+        io.rejectImageCopy = false
+
+        win.setFrame(NSRect(x: 60, y: 80, width: 700, height: 520), display: true)
+        try await settle()
+        try await press(.scrollShot)
+        try frame(48)
+        try await press(.nextFrame)
+        guard model.state.capture == .scrolling(frames: 2, height: 208) else { exit(182) }
+        try await press(.cancel)
+        guard model.state.capture == .idle, model.backend.previewImage == nil,
+              !FileManager.default.fileExists(atPath: long.path), io.outputCount == 3 else { exit(183) }
+        try frame(0)
+        try await press(.scrollShot)
+        try await press(.nextFrame)
+        guard model.state.capture == .scrolling(frames: 1, height: 160) else { exit(184) }
+        for offset in [48, 96] {
+            try frame(offset)
+            try await press(.nextFrame)
+        }
+        guard model.state.capture == .scrolling(frames: 3, height: 256) else { exit(185) }
+        try snapshot(win, id: "three-frames")
+        try await press(.preview)
+        guard case let .preview(longTicket) = model.state.capture, io.outputCount == 3 else { exit(186) }
+        try await press(.confirmShot) // A previous single frame occupies this exact path.
+        try snapshot(win, id: "save-failed")
+        guard model.state.capture == .preview(longTicket), !sees(.saved), sees(.captureSaveError),
+              !sees(.captureError), !sees(.recheck) else { exit(187) }
+        try checkShot(Data(contentsOf: file), height: 160)
+        try checkShot(io.clipboardPNG, height: 160)
+        io.screenshotName = "long"
+        try await press(.retry)
+        guard model.state.capture == .saved(long), model.backend.previewImage == nil,
+              sees(.saved), !sees(.captureError), !sees(.captureSaveError), !sees(.retry) else { exit(188) }
+        try checkShot(Data(contentsOf: long), height: 256)
+        try checkShot(io.clipboardPNG, height: 256)
+        try snapshot(win, id: "long-saved")
+
+        try frame(0)
+        try await press(.scrollShot)
+        try await press(.preview)
+        try await press(.confirmShot)
+        guard sees(.captureSaveError), sees(.retry) else { exit(191) }
+        try await press(.cancel)
+        guard model.state.capture == .idle, model.backend.previewImage == nil,
+              !sees(.retry), !sees(.captureSaveError), !sees(.confirmShot),
+              !FileManager.default.fileExists(atPath: last.path), io.outputCount == 6 else { exit(189) }
+        try snapshot(win, id: "cancelled")
+        try await press(.single)
+        try await press(.confirmShot)
+        guard case let .preview(old) = model.state.capture, sees(.retry) else { exit(192) }
+        win.performClose(nil)
+        try await settle()
+        guard !win.isVisible, model.state.started else { exit(193) }
+        _ = delegate.applicationShouldHandleReopen(NSApp, hasVisibleWindows: false)
+        try await settle()
+        try snapshot(win, id: "reopened")
+        guard win.isVisible, model.state.capture == .idle, model.backend.previewImage == nil,
+              model.state.activeFeatures == [.screenshots], !sees(.retry), !sees(.captureSaveError),
+              io.outputCount == 7 else { exit(194) }
+        do { try await model.backend.capture(.confirm(old)); exit(195) }
+        catch BackendError.staleOperation {}
+        io.screenshotName = "last"
+        try await press(.single)
+        try await press(.confirmShot)
+        guard model.state.capture == .saved(last), io.outputCount == 8,
+              Set(setup.checked) == [.screenRecording], setup.guided.isEmpty else { exit(190) }
+        try checkShot(Data(contentsOf: last), height: 160)
+        try checkShot(io.clipboardPNG, height: 160)
+        try snapshot(win, id: "reused")
+        print("screenshots copy-retry partial cancel duplicate stitch=240x256 collision retry reopen reuse")
     }
 
     // Two isolated app instances start from the same v1 file. Only the

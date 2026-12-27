@@ -26,7 +26,12 @@ struct Screenshots: View {
                     .disabled(!model.prefs.clickMate.screenshotSettings.copiesToClipboard)
             }.disabled(model.state.capture.isInProgress)
         }
-        if model.state.activeFeatures.contains(.screenshots) { session }
+        if model.state.activeFeatures.contains(.screenshots) {
+            if let issue = model.captureProblem {
+                Text(issue.text).foregroundStyle(Palette.warning)
+            }
+            session
+        }
     }
 
     private func output(_ path: WritableKeyPath<ClickMateScreenshotSettings, Bool>) -> Binding<Bool> {
@@ -65,12 +70,15 @@ struct Screenshots: View {
             Text(Words.scrollHint.text)
             HStack {
                 Button(Words.nextFrame.text) {
+                    #if MICA_ISOLATION
+                    let window: NSWindow? = nil
+                    #else
                     let window = NSApp.keyWindow
+                    #endif
                     window?.orderOut(nil)
                     Task {
                         try? await Task.sleep(for: .milliseconds(180))
-                        do { try await model.backend.capture(.append) }
-                        catch { model.problem = SettingsModel.message(error) }
+                        await model.runCapture(.append)
                         window?.makeKeyAndOrderFront(nil)
                     }
                 }
@@ -82,7 +90,9 @@ struct Screenshots: View {
                 Text(Words.preview.text)
                 Spacer()
                 Action(.cancel) { model.capture(.cancel) }
-                Button(Words.confirmShot.text) { model.capture(.confirm(id)) }
+                Button((model.captureProblem == nil ? Words.confirmShot : .retry).text) {
+                    model.capture(.confirm(id))
+                }
             }
             if let image = model.backend.previewImage {
                 Image(decorative: image, scale: 1).resizable().scaledToFit()

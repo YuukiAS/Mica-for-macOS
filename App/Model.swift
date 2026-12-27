@@ -16,6 +16,7 @@ final class SettingsModel: ObservableObject {
     @Published var path: [Page] = []
     @Published var selected: UUID?
     @Published var problem: Words?
+    @Published private(set) var captureProblem: Words?
     @Published var saving = false
     @Published var archives: [ArchiveDraft] = []
     @Published var copied: UUID?
@@ -63,7 +64,10 @@ final class SettingsModel: ObservableObject {
         for need in MicaSetupRequirement.allCases where value.checked.status(for: need) == .satisfied && !previousGrants.contains(need) {
             previousGrants.insert(need)
         }
-        if !value.activeFeatures.contains(.screenshots) { recordingConfirmed = false }
+        if !value.activeFeatures.contains(.screenshots) {
+            recordingConfirmed = false
+            captureProblem = nil
+        }
         let refresh = state.preferences.revision != value.preferences.revision ||
             state.finderCoverage != value.finderCoverage || state.running != value.running
         if state.undoID != value.undoID { trackRemoval(value) }
@@ -284,10 +288,16 @@ final class SettingsModel: ObservableObject {
     }
 
     func capture(_ action: CaptureAction) {
-        Task {
-            do { try await backend.capture(action) }
-            catch { problem = Self.message(error) }
-        }
+        Task { await runCapture(action) }
+    }
+
+    // The original preview is still available after a failed output. Keep
+    // its retry separate from permission checks and preference retries.
+    func runCapture(_ action: CaptureAction) async {
+        captureProblem = nil
+        do { try await backend.capture(action) }
+        catch BackendError.cancelled { return }
+        catch { captureProblem = Self.message(error) }
     }
 
     static func message(_ error: Error) -> Words {
@@ -315,6 +325,7 @@ final class SettingsModel: ObservableObject {
         case .selection: return .selection
         case .timeout: return .timeout
         case .capture: return .captureError
+        case .captureSave: return .captureSaveError
         case .cancelled: return .cancelled
         case .fileOperation: return .fileError
         case .unavailable: return .unavailable
