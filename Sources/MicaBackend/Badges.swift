@@ -32,17 +32,32 @@ struct BadgePlatform: Sendable {
 
 @MainActor
 protocol FocusSource {
-    var accessible: Bool { get }
+    func checkAccess() throws
     func read() throws -> FocusObservation
     func observe(_ callback: @escaping Callback) throws -> Cancel
 }
 
+extension FocusSource {
+    var accessible: Bool { (try? checkAccess()) != nil }
+}
+
 struct DiskFocus: FocusSource {
     let directory: URL
+    let notificationURL: URL
 
-    var accessible: Bool {
-        let files = [directory.appendingPathComponent("Assertions.json"), FileNotificationStore.currentURL]
-        return files.allSatisfy { access($0.path, R_OK) == 0 }
+    init(directory: URL, notificationURL: URL = FileNotificationStore.currentURL) {
+        self.directory = directory
+        self.notificationURL = notificationURL
+    }
+
+    func checkAccess() throws {
+        guard access(notificationURL.path, R_OK) == 0 else { throw BackendError.setup(.fullDiskAccess) }
+        guard access(directory.appendingPathComponent("Assertions.json").path, R_OK) == 0 else {
+            // A replace can briefly leave no assertions file. Access denied
+            // still follows the normal permission and recovery path.
+            if errno == ENOENT { throw BackendError.invalidSnapshot }
+            throw BackendError.setup(.fullDiskAccess)
+        }
     }
 
     func read() throws -> FocusObservation {
@@ -123,6 +138,12 @@ final class BadgeCoordinator: BadgeService {
                         guard self.revision == token else { return }
                         if self.requested != request { continue }
                         report(.recovered)
+                    } catch BackendError.invalidSnapshot {
+                        guard self.revision == token else { return }
+                        if self.requested != request { continue }
+                        // The Focus files can change mid-read. Preserve the last
+                        // valid state until another file notification arrives.
+                        report(.notice(.invalidSnapshot))
                     } catch {
                         guard self.revision == token else { return }
                         report(.failed(error as? BackendError ?? .recoveryPending))
@@ -136,10 +157,12 @@ final class BadgeCoordinator: BadgeService {
 
     func refresh() async throws {
         guard let config = configuration, compatible else { throw BackendError.incompatible }
-        guard focus.accessible else { throw BackendError.setup(.fullDiskAccess) }
-        let observation = try focus.read()
-        status.active = observation.activeIDs
-        status.modes = observation.modes.map { .init(identifier: $0.id, displayName: $0.name) }
+        try focus.checkAccess()
+        let observation: FocusObservation
+        do { observation = try focus.read() }
+        catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+            throw BackendError.invalidSnapshot
+        }
         var settings = UserSettings()
         settings.setupRevision = UserSettings.currentSetupRevision
         settings.onboardingComplete = true
@@ -154,6 +177,8 @@ final class BadgeCoordinator: BadgeService {
         let ids = Set(config.managedApplications.map(\.bundleIdentifier))
         let result = try await engine.reconcile(hidden: desired == .hidden && !ids.isEmpty,
                                                 eligibleIDs: ids, qualified: compatible)
+        status.active = observation.activeIDs
+        status.modes = observation.modes.map { .init(identifier: $0.id, displayName: $0.name) }
         status.hidden = result.hiddenCount
     }
 

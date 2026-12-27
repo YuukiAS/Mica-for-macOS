@@ -1,4 +1,5 @@
 import Foundation
+import ApplicationServices
 import MicaCore
 import XCTest
 @testable import MicaBackend
@@ -8,13 +9,15 @@ private final class Windows: WindowSource {
     var key = ProcessKey(bundleIdentifier: "com.colliderli.iina", processIdentifier: 9)
     var count = 1
     var fails = false
+    var watchFailures: [ProcessKey: BackendError] = [:]
     var app: Callback?
     var window: Callback?
     var ticks: [Callback] = []
     var quits: [ProcessKey] = []
-    func processes() -> Set<ProcessKey> { [key] }
+    func processes() -> Set<ProcessKey> { Set(watchFailures.keys).union([key]) }
     func changes(_ notify: @escaping Callback) -> Cancel { app = notify; return { self.app = nil } }
     func watch(_ key: ProcessKey, _ notify: @escaping Callback) throws -> Cancel {
+        if let failure = watchFailures[key] { throw failure }
         window = notify
         return { self.window = nil }
     }
@@ -35,6 +38,42 @@ private final class Windows: WindowSource {
 
 @MainActor
 final class LightTests: XCTestCase {
+    func testWatchFailureDoesNotDisarmOtherApplications() async throws {
+        let source = Windows()
+        let other = ProcessKey(bundleIdentifier: "example.starting", processIdentifier: 27)
+        let service = AutoQuitService(source, schedule: source.schedule)
+        var prefs = MicaPreferences.defaults
+        prefs.autoQuit.allowlist = [source.key.bundleIdentifier, other.bundleIdentifier]
+        var events: [ServiceEvent] = []
+        source.watchFailures[other] = .invalidSnapshot
+        try await service.start(prefs) { events.append($0) }
+        XCTAssertTrue(events.isEmpty)
+        source.show(0)
+        source.ticks.last?()
+        XCTAssertEqual(source.quits, [source.key])
+        source.watchFailures[other] = .setup(.accessibility)
+        source.app?()
+        XCTAssertEqual(events.count, 1)
+        if case .refresh = events.last {} else { XCTFail("Expected an accessibility recheck") }
+        try await service.stop()
+    }
+
+    func testDialogOptionalMinimizedAttribute() throws {
+        XCTAssertFalse(try minimizedFlag(.attributeUnsupported, nil))
+        XCTAssertFalse(try minimizedFlag(.noValue, nil))
+        XCTAssertTrue(try minimizedFlag(.success, kCFBooleanTrue))
+        XCTAssertFalse(try minimizedFlag(.success, kCFBooleanFalse))
+        for failure in [AXError.cannotComplete, .invalidUIElement, .failure] {
+            XCTAssertThrowsError(try minimizedFlag(failure, nil)) {
+                XCTAssertEqual($0 as? BackendError, .invalidSnapshot)
+            }
+        }
+        XCTAssertThrowsError(try minimizedFlag(.success, nil))
+        XCTAssertThrowsError(try minimizedFlag(.apiDisabled, nil)) {
+            XCTAssertEqual($0 as? BackendError, .setup(.accessibility))
+        }
+    }
+
     func testRearmOldTimerPidAndRefusedQuit() async throws {
         let source = Windows(), setup = FakeSetup()
         setup.grants = [.accessibility]

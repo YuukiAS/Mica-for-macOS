@@ -417,19 +417,23 @@ public final class MicaBackend {
                 await stop(key)
             }
         }
-        if let host = services[.clickMate(.finderTools)] as? FinderHost {
-            do {
-                if !state.running.contains(.clickMate(.finderTools)) {
-                    try host.publish(nil)
-                } else {
-                    try host.syncCut(click)
-                }
-            } catch {
-                await stop(.clickMate(.finderTools))
-                state.failures[.clickMate(.finderTools)] = .unavailable
-            }
-        }
+        await synchronizeFinder()
         await pending()
+    }
+
+    private func synchronizeFinder() async {
+        let tools = MicaFeatureID.clickMate(.finderTools)
+        guard let host = services[tools] as? FinderHost else { return }
+        do {
+            if state.running.contains(tools) {
+                try host.syncCut(state.preferences.clickMate)
+            } else {
+                try host.publish(nil)
+            }
+        } catch {
+            await stop(tools)
+            state.failures[tools] = .unavailable
+        }
     }
 
     private func receive(_ event: ServiceEvent, for key: MicaFeatureID, generation: UUID) async {
@@ -440,9 +444,16 @@ public final class MicaBackend {
         case let .failed(error):
             await stop(key)
             state.failures[key] = error
+            if key == .clickMate(.finderCut), state.running.contains(.clickMate(.finderTools)) {
+                await synchronizeFinder()
+            }
         case .notice(let error): state.lastError = error
         case .refresh: await reconcile()
-        case .recovered: state.failures[key] = nil
+        case .recovered:
+            state.failures[key] = nil
+            if key == .module(.noBadge), state.lastError == .invalidSnapshot {
+                state.lastError = nil
+            }
         }
         await pending()
         publish()

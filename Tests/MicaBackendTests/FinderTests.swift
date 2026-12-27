@@ -56,13 +56,19 @@ final class SyntheticCut: CutIO {
     var urls: [URL] = []
     var posted: [Bool] = []
     var input: ((KeyboardShortcut) -> Bool)?
+    var tapFailed: Callback?
+    var postError: BackendError?
     var tick: Callback?
     var time: Duration = .zero
     func install(_ handle: @escaping (KeyboardShortcut) -> Bool, failure: @escaping Callback) throws -> Cancel {
         input = handle
-        return { self.input = nil }
+        tapFailed = failure
+        return { self.input = nil; self.tapFailed = nil }
     }
-    func post(move: Bool) throws { posted.append(move) }
+    func post(move: Bool) throws {
+        if let postError { throw postError }
+        posted.append(move)
+    }
     func service() -> CutService {
         CutService(self, schedule: { ms, check in
             XCTAssertEqual(ms, 20)
@@ -422,6 +428,54 @@ final class FinderTests: XCTestCase {
         let task = Task { @MainActor in try await r.app.performFile(.menu("command:compress", ctx)) }
         task.cancel()
         do { _ = try await task.value; XCTFail() } catch is CancellationError {}
+        try await r.finish()
+    }
+
+    func testTapFailureRemovesCutButPreservesFinderTools() async throws {
+        let r = Rig()
+        let dir = try r.folder("Desktop"), file = try r.folder("Desktop/example")
+        try await r.start([dir])
+        let ctx = FinderContext(directory: dir, selection: [file], blank: false)
+        let old = r.receiver.sequence
+        XCTAssertTrue(r.receiver.menu(ctx).contains { $0.token == "selection:cut" })
+        let fail = try XCTUnwrap(r.io.tapFailed)
+        fail()
+        try await waitForEvent { r.app.state.failures[.clickMate(.finderCut)] == .unavailable }
+        XCTAssertEqual(r.app.state.activeFeatures, [.finderTools])
+        XCTAssertEqual(r.app.state.clickMate, .partial)
+        XCTAssertGreaterThan(try XCTUnwrap(r.link.latest()).sequence, old)
+        try r.receiver.reload()
+        XCTAssertFalse(r.receiver.menu(ctx).contains { $0.token == "selection:cut" })
+        XCTAssertThrowsError(try r.receiver.submit("selection:cut", from: ctx, sequence: old, current: ctx))
+        _ = try await r.app.performFile(.menu("command:copyPOSIXPath", ctx))
+        XCTAssertEqual(r.effects.copied, [file.path])
+        try await r.app.send(.recheck)
+        try r.receiver.reload()
+        XCTAssertTrue(r.receiver.menu(ctx).contains { $0.token == "selection:cut" })
+        try await r.finish()
+    }
+
+    func testCutFocusRaceDropsMoveWithoutStoppingListener() async throws {
+        let r = Rig()
+        let dir = try r.folder("Desktop")
+        try await r.start([dir])
+        let paste = KeyboardShortcut(keyCode: 9, modifiers: .command)
+        r.io.urls = [dir]
+        XCTAssertEqual(r.io.input?(.commandX), true)
+        r.io.count += 1
+        r.io.tick?()
+        r.io.postError = .selection
+        XCTAssertEqual(r.io.input?(paste), false)
+        try await waitForEvent { r.app.state.lastError != nil || !r.cut.running }
+        XCTAssertEqual(r.app.state.lastError, .selection)
+        XCTAssertTrue(r.app.state.running.contains(.clickMate(.finderCut)))
+        r.io.postError = nil
+        XCTAssertEqual(r.io.input?(paste), false)
+        XCTAssertEqual(r.io.input?(.commandX), true)
+        r.io.count += 1
+        r.io.tick?()
+        XCTAssertEqual(r.io.input?(paste), true)
+        XCTAssertEqual(r.io.posted, [false, false, true])
         try await r.finish()
     }
 

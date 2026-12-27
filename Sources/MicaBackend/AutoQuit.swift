@@ -69,7 +69,15 @@ final class AutoQuitService: FeatureService {
                         guard let self, self.session == id, self.observers[key] != nil else { return }
                         self.observe(key)
                     }
-                } catch { report?(.failed(error as? BackendError ?? .invalidSnapshot)); return }
+                } catch BackendError.setup(.accessibility) {
+                    report?(.refresh)
+                    return
+                } catch {
+                    // The process may still be starting or already gone. Retry
+                    // on the next workspace change without losing other watches.
+                    invalidate(key)
+                    continue
+                }
             }
             observe(key)
         }
@@ -113,6 +121,19 @@ final class AutoQuitService: FeatureService {
     }
 }
 
+func minimizedFlag(_ status: AXError, _ value: CFTypeRef?) throws -> Bool {
+    switch status {
+    case .attributeUnsupported, .noValue:
+        // A dialog can omit this attribute and still counts as a real window.
+        return false
+    case .success:
+        guard let flag = value as? Bool else { throw BackendError.invalidSnapshot }
+        return flag
+    case .apiDisabled: throw BackendError.setup(.accessibility)
+    default: throw BackendError.invalidSnapshot
+    }
+}
+
 @MainActor
 private final class ApplicationWindows {
     let app: NSRunningApplication
@@ -134,6 +155,7 @@ private final class ApplicationWindows {
                 owner.notify()
             }
         }, &handle)
+        if result == .apiDisabled { throw BackendError.setup(.accessibility) }
         guard result == .success, let handle else { throw BackendError.invalidSnapshot }
         observer = handle
         try listen(element, kAXWindowCreatedNotification)
@@ -149,6 +171,7 @@ private final class ApplicationWindows {
     func listen(_ target: AXUIElement, _ notification: String) throws {
         guard let observer else { throw BackendError.invalidSnapshot }
         let result = AXObserverAddNotification(observer, target, notification as CFString, Unmanaged.passUnretained(self).toOpaque())
+        if result == .apiDisabled { throw BackendError.setup(.accessibility) }
         guard result == .success || result == .notificationAlreadyRegistered else { throw BackendError.invalidSnapshot }
     }
 
@@ -173,8 +196,10 @@ private final class ApplicationWindows {
                 // An unclassified panel may be a save dialog. Never treat it as zero windows.
                 throw BackendError.invalidSnapshot
             }
-            let minimized = try read(window, kAXMinimizedAttribute) as? Bool
-            result.append(.init(identifier: String(index), isMinimized: minimized ?? true))
+            var value: CFTypeRef?
+            let status = AXUIElementCopyAttributeValue(window, kAXMinimizedAttribute as CFString, &value)
+            let minimized = try minimizedFlag(status, value)
+            result.append(.init(identifier: String(index), isMinimized: minimized))
         }
         windows = all
         return .init(key: key, windows: result)
