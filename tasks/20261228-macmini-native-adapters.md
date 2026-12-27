@@ -1,6 +1,6 @@
 # Mac mini · 首发四模块的原生适配器复核
 
-状态为离线复核通过，待复审。分支 `work/macmini-native-adapters-20261227`，PR 目标为 `main`。
+状态为离线复核通过，[PR #2](https://github.com/YuukiAS/Mica-for-macOS/pull/2) 待复审。分支 `work/macmini-native-adapters-20261227`，PR 目标为 `main`。
 
 ## 基线与分工
 
@@ -13,7 +13,7 @@
 
 ## 用户在场项
 
-Xcode 工程与界面阶段的启动决定、真实权限和签名信任、安装迁移及实机回归待验。具体处理与验收步骤见根目录 STATE.md 的“用户统一处理”。
+开发分支上的 Xcode 工程与界面已由新整机规则放行，转交下一任务。真实权限和签名信任、安装迁移及实机回归待验。具体处理与验收步骤见根目录 STATE.md 的“用户统一处理”。
 
 ## 验收记录
 
