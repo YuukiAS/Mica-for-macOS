@@ -91,8 +91,12 @@ final class CaptureService: FeatureService {
         guard let settings else { throw BackendError.notStarted }
         if case .cancel = action { reset(); return status }
         guard !busy else { throw BackendError.staleOperation }
-        if preview != nil {
-            guard case .confirm = action else { throw BackendError.staleOperation }
+        // An expired confirmation must not publish .working and briefly
+        // replace the controls for the next capture.
+        if case let .confirm(id) = action {
+            guard status == .preview(id), preview != nil else { throw BackendError.staleOperation }
+        } else if preview != nil {
+            throw BackendError.staleOperation
         }
         let guardID = operation
         let previous = status
@@ -113,9 +117,9 @@ final class CaptureService: FeatureService {
         }
         switch action {
         case .cancel: break
-        case .confirm(let id):
+        case .confirm:
             try validate()
-            guard previous == .preview(id), let image = preview else { throw BackendError.staleOperation }
+            guard let image = preview else { throw BackendError.staleOperation }
             let result = try output(image)
             preview = nil
             emit(result)

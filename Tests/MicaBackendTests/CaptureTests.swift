@@ -67,7 +67,15 @@ final class CaptureTests: XCTestCase {
         _ = try await service.run(.confirm(next))
         XCTAssertEqual(service.status, .saved(nil))
         XCTAssertNil(service.preview)
+        var transitions = [CaptureState]()
+        service.update = { transitions.append($0) }
         do { _ = try await service.run(.confirm(next)); XCTFail() } catch BackendError.staleOperation {}
+        XCTAssertTrue(transitions.isEmpty)
+        _ = try await service.run(.cancel)
+        transitions.removeAll()
+        do { _ = try await service.run(.confirm(next)); XCTFail() } catch BackendError.staleOperation {}
+        XCTAssertTrue(transitions.isEmpty)
+        XCTAssertEqual(service.status, .idle)
         XCTAssertEqual(io.outputs, [160, 160, 160])
         try await service.stop()
     }
