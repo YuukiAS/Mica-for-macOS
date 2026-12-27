@@ -6,12 +6,14 @@ import MicaBackend
 @MainActor
 final class FakeSetup: SystemSetup {
     var grants: Set<MicaSetupRequirement> = []
+    var diskReady: (() -> Bool)?
     var probes: [MicaSetupRequirement] = []
     var guides: [MicaSetupRequirement] = []
     var login = LoginStatus.disabled
     var rejectLogin = false
     func status(_ requirement: MicaSetupRequirement, preferences: MicaPreferences) -> MicaSetupStatus {
         probes.append(requirement)
+        if requirement == .fullDiskAccess, let diskReady { return diskReady() ? .satisfied : .missing }
         return grants.contains(requirement) ? .satisfied : .missing
     }
     func guide(_ requirement: MicaSetupRequirement) throws { guides.append(requirement) }
