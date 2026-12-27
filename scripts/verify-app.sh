@@ -19,8 +19,12 @@ if [[ "$#" == 0 ]]; then
     bash scripts/build-candidate.sh Release unsigned
     ready
     bash scripts/build-candidate.sh Isolation unsigned
-elif [[ "$1" != --review && ( "$#" != 1 || ( "$1" != --inspect-only && "$1" != --navigation-only && "$1" != --folders-only ) ) ]]; then
-    exit 2
+elif [[ "$1" != --review ]]; then
+    [[ "$#" == 1 ]] || exit 2
+    case "$1" in
+        --inspect-only|--navigation-only|--folders-only|--badges-only) ;;
+        *) exit 2 ;;
+    esac
 fi
 products="$root/xcode/DerivedData/Build/Products"
 exe="$products/Debug/Mica.app/Contents/MacOS/Mica"
@@ -49,6 +53,15 @@ if [[ "${1:-}" == --review ]]; then
     inspect review review "$@"
     exit
 fi
+case "${1:-}" in
+    ""|--inspect-only|--badges-only)
+        for phase in interrupt disable restore clean; do
+            inspect badges badges "$phase" | tee "$out/badges-$phase.log"
+            grep -q "^badges $phase " "$out/badges-$phase.log"
+        done
+        if [[ "${1:-}" == --badges-only ]]; then exit; fi
+        ;;
+esac
 if [[ "${1:-}" != --navigation-only ]]; then
     inspect folders folders | tee "$out/folders.log"
     grep -q '^folders width=700 .* stale$' "$out/folders.log"

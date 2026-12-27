@@ -51,7 +51,7 @@ enum Isolation {
     static func preflight() {
         guard let mode = env["MICA_INSPECT"],
               ["cold", "workflow", "matrix", "interactive", "review", "recovery",
-               "startupFailure", "navigation", "folders"].contains(mode) else { exit(9) }
+               "startupFailure", "navigation", "folders", "badges"].contains(mode) else { exit(9) }
         _ = root
         print("ISOLATED_START mode=\(mode)")
         // Bound even a modal run-loop stall to this process.
@@ -71,8 +71,15 @@ enum Isolation {
     static func make() throws -> MicaBackend {
         if env["MICA_INSPECT"] == "startupFailure" { throw BackendError.unavailable }
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        return try io.backend(store: FileMicaPreferencesStore(fileURL: root.appendingPathComponent("prefs.json")),
-            setup: setup, wheel: Service(), autoQuit: Service(), badges: badges)
+        let store = FileMicaPreferencesStore(fileURL: root.appendingPathComponent("prefs.json"))
+        var service: any BadgeService = badges
+        if env["MICA_INSPECT"] == "badges" {
+            let phase = CommandLine.arguments.last
+            setup.granted = [.accessibility]
+            if phase == "interrupt" || phase == "disable" { setup.granted.insert(.fullDiskAccess) }
+            service = try io.badgeService(seed: phase == "interrupt") { setup.granted.contains(.fullDiskAccess) }
+        }
+        return try io.backend(store: store, setup: setup, wheel: Service(), autoQuit: Service(), badges: service)
     }
 
     static func run(_ delegate: ApplicationDelegate, background: Bool) async {
@@ -100,7 +107,9 @@ enum Isolation {
             guard delegate.window === win, win.isVisible else { exit(14) }
             try await settle()
             if env["MICA_INSPECT"] == "interactive" { return }
-            if env["MICA_INSPECT"] == "folders" {
+            if env["MICA_INSPECT"] == "badges" {
+                try await badgeRecovery(win, model)
+            } else if env["MICA_INSPECT"] == "folders" {
                 try await folderWorkflow(win, model)
             } else if env["MICA_INSPECT"] == "navigation" {
                 try await navigation(win, model)
@@ -343,6 +352,71 @@ enum Isolation {
             win.sendEvent(event)
         }
         try await settle()
+    }
+
+    // Separate application processes reuse only this run's private files.
+    private static func badgeRecovery(_ win: NSWindow, _ model: SettingsModel) async throws {
+        win.setFrame(NSRect(x: 60, y: 80, width: 700, height: 520), display: true)
+        try await settle()
+        guard let phase = CommandLine.arguments.last, model.state.started,
+              setup.guided.isEmpty else { exit(100) }
+        let key = MicaFeatureID.module(.noBadge)
+        let switchName = Words.enable.format(Words.badges.text)
+        let peers: Set<MicaFeatureID> = [.module(.ctrlWheel), .module(.autoQuit), .clickMate(.finderCut)]
+        switch phase {
+        case "interrupt":
+            for module in [MicaModuleID.ctrlWheel, .autoQuit, .clickMate] {
+                try await model.backend.send(.change(.module(module, true)))
+            }
+            try await model.backend.send(.change(.feature(.finderCut, true)))
+            try await model.backend.send(.change(.badges(.init(
+                managedApplications: [.init(bundleIdentifier: "a"), .init(bundleIdentifier: "b")],
+                selectedFocuses: [.init(identifier: "work", displayName: "Work")]))))
+            try await settle()
+            try await click(switchName, in: win)
+            guard model.state.running == peers.union([key]), model.state.badgeStatus.hidden == 1,
+                  try io.badgeFlags() == [5, 5, 15], await io.badgeRefreshes == 1 else { exit(101) }
+            // Bypass the normal shutdown restoration only in this isolated process.
+            print("badges interrupt journal left in place")
+            exit(0)
+        case "disable":
+            guard model.state.running == peers.union([key]), model.state.badgeStatus.active == ["work"],
+                  try io.badgeFlags() == [5, 5, 15], await io.badgeRefreshes == 2 else { exit(102) }
+            setup.granted.remove(.fullDiskAccess)
+            try await click(switchName, in: win)
+            guard model.state.recoveryPending, !model.prefs.modules.noBadge,
+                  model.state.running == peers, try io.badgeFlags() == [5, 5, 15] else { exit(103) }
+            try await click(Words.showRestore.text, in: win)
+            try snapshot(win, id: "disabled")
+            guard model.page == .recovery, model.state.badgeStatus == BadgeStatus(),
+                  !elements(win).contains(where: { $0.label == Words.focusOn.text || $0.value == Words.focusOn.text })
+            else { exit(104) }
+        case "restore":
+            guard model.state.recoveryPending, !setup.checked.contains(.fullDiskAccess),
+                  try io.badgeFlags() == [5, 5, 15], await io.badgeRefreshes == 0 else { exit(105) }
+            try snapshot(win, id: "pending")
+            try await click(Words.showRestore.text, in: win)
+            try await click(Words.restore.text, in: win)
+            guard model.state.lastError == .setup(.fullDiskAccess),
+                  let retry = model.state.retryID, model.state.recoveryPending else { exit(106) }
+            try snapshot(win, id: "blocked")
+            setup.granted.insert(.fullDiskAccess)
+            model.refresh()
+            try await settle()
+            guard model.state.retryID == retry, model.state.recoveryPending else { exit(107) }
+            try await click(Words.retry.text, in: win)
+            guard !model.state.recoveryPending, model.state.retryID == nil, model.state.lastError == nil,
+                  try io.badgeFlags() == [7, 5, 15], await io.badgeRefreshes == 1,
+                  !actions(win).contains(where: { $0.0 == Words.restore.text }) else { exit(108) }
+            try snapshot(win, id: "restored")
+        case "clean":
+            guard !model.state.recoveryPending, !setup.checked.contains(.fullDiskAccess),
+                  try io.badgeFlags() == [7, 5, 15], await io.badgeRefreshes == 0,
+                  !actions(win).contains(where: { $0.0 == Words.showRestore.text }) else { exit(109) }
+        default: exit(110)
+        }
+        guard !model.prefs.modules.noBadge, model.state.running == peers, setup.guided.isEmpty else { exit(111) }
+        print("badges \(phase) off peers=3")
     }
 
     private static func folderWorkflow(_ win: NSWindow, _ model: SettingsModel) async throws {

@@ -196,7 +196,9 @@ final class BadgeCoordinator: BadgeService {
         await engine.invalidatePendingSuppression()
         await change?.value
         change = nil
-        if try await engine.pendingRecovery() { try await restore() }
+        // No live Focus observation survives stop, even if checking or
+        // restoring the journal fails. The journal owns pending recovery.
         status = BadgeStatus()
+        if try await engine.pendingRecovery() { try await restore() }
     }
 }

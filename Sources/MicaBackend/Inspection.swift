@@ -2,6 +2,7 @@
 import Foundation
 import CoreGraphics
 import MicaCore
+import NoBadgeCore
 
 // Debug adapter for the isolated host. The receiver and the host still exchange
 // versioned files, and use the production scope resolver and command validation.
@@ -30,6 +31,48 @@ public final class Inspection: FolderSystem, FinderEffects, CutIO, CaptureIO {
     }
 
     public func stop() { receiver?.stop(); receiver = nil }
+
+    // Drive the normal coordinator and journal without user defaults, live
+    // Focus files, a system watcher or the notification daemon.
+    private struct Focus: FocusSource {
+        let granted: @MainActor () -> Bool
+        func checkAccess() throws {
+            if !granted() { throw BackendError.setup(.fullDiskAccess) }
+        }
+        func read() throws -> FocusObservation {
+            let record = #"{"assertionDetails":{"assertionDetailsModeIdentifier":"work"}}"#
+            return FocusDecoder.decode(assertions: Data(
+                #"{"header":{"version":8},"data":[{"storeAssertionRecords":[\#(record)]}]}"#.utf8))
+        }
+        func observe(_ callback: @escaping Callback) throws -> Cancel { {} }
+    }
+
+    private actor Refresh: DaemonRefreshing {
+        private(set) var count = 0
+        func refresh() { count += 1 }
+    }
+
+    private let refresh = Refresh()
+    public var badgeRefreshes: Int { get async { await refresh.count } }
+    private var notificationFile: URL { root.appendingPathComponent("synthetic.plist") }
+
+    public func badgeFlags() throws -> [Int64] {
+        try NotificationSnapshot(data: Data(contentsOf: notificationFile)).records.map(\.flags)
+    }
+
+    public func badgeService(seed: Bool, granted: @escaping @MainActor () -> Bool) throws -> any BadgeService {
+        if seed {
+            let apps: [[String: Any]] = [["bundle-id": "a", "flags": 7], ["bundle-id": "b", "flags": 5],
+                                         ["bundle-id": "c", "flags": 15]]
+            try PropertyListSerialization.data(fromPropertyList: ["apps": apps, "version": 1],
+                format: .binary, options: 0).write(to: notificationFile, options: .withoutOverwriting)
+        }
+        return try BadgeCoordinator(platform: .init(version: .init(majorVersion: 27, minorVersion: 0, patchVersion: 0),
+                                                     build: "26A434", architecture: "arm64"),
+            store: FileNotificationStore(url: notificationFile, usePreferencesService: false, useContainerPreferences: false),
+            journal: FileJournalStore(url: root.appendingPathComponent("NoBadge/session.json")),
+            refresher: refresh, focus: Focus(granted: granted), delay: .zero, interval: 0)
+    }
 
     func grant(_ directory: URL, id: UUID) throws -> FolderGrant {
         let info = try inspect(directory)

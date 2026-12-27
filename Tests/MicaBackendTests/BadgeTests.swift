@@ -178,6 +178,61 @@ final class BadgeTests: XCTestCase {
         XCTAssertEqual(try f.flags(), [7, 5, 15])
     }
 
+    func testDisabledWithFailedRestoreDropsLiveFocusAndRejectsLateUpdates() async throws {
+        let f = try BadgeFixture()
+        defer { try? FileManager.default.removeItem(at: f.directory) }
+        let wheel = Probe(), quit = Probe(), cut = Probe()
+        let app = makeBackend(f.store, f.setup, wheel: wheel, quit: quit,
+                              badges: try f.coordinator(), cut: cut)
+        f.setup.grants.insert(.accessibility)
+        f.store.saved.modules.ctrlWheel = true
+        f.store.saved.modules.autoQuit = true
+        f.store.saved.modules.clickMate = true
+        f.store.saved.clickMate.features.finderCut = true
+        f.store.saved.modules.noBadge = true
+        let peers: Set<MicaFeatureID> = [.module(.ctrlWheel), .module(.autoQuit), .clickMate(.finderCut)]
+        try await app.send(.start)
+        XCTAssertEqual(app.state.running, peers.union([.module(.noBadge)]))
+        XCTAssertEqual(app.state.badgeStatus.active, ["work"])
+        let late = try XCTUnwrap(f.focus.changed)
+        let reads = f.focus.reads
+        f.setup.grants.remove(.fullDiskAccess)
+        f.focus.allowRead = false
+        try await app.send(.change(.module(.noBadge, false)))
+        XCTAssertFalse(f.store.saved.modules.noBadge)
+        XCTAssertEqual(app.state.running, peers)
+        XCTAssertEqual(app.state.badgeStatus, BadgeStatus())
+        XCTAssertNil(f.focus.changed)
+        XCTAssertTrue(app.state.recoveryPending)
+        XCTAssertEqual(try f.flags(), [5, 5, 15])
+        f.setup.probes.removeAll()
+        f.focus.allowRead = true
+        f.setup.grants.insert(.fullDiskAccess)
+        late()
+        try await app.send(.recheck)
+        XCTAssertFalse(f.setup.probes.contains(.fullDiskAccess))
+        XCTAssertTrue(app.state.recoveryPending)
+        XCTAssertEqual(try f.flags(), [5, 5, 15])
+        await f.refresh.fault(true)
+        do { try await app.send(.restoreBadges); XCTFail("Restore refresh must fail") }
+        catch BackendError.recoveryPending {}
+        let retry = try XCTUnwrap(app.state.retryID)
+        XCTAssertTrue(app.state.recoveryPending)
+        XCTAssertEqual(try f.flags(), [7, 5, 15])
+        await f.refresh.fault(false)
+        try await app.send(.retry(retry))
+        XCTAssertFalse(app.state.recoveryPending)
+        XCTAssertEqual(app.state.badgeStatus, BadgeStatus())
+        XCTAssertEqual(try f.flags(), [7, 5, 15])
+        XCTAssertEqual(app.state.running, peers)
+        XCTAssertEqual(f.focus.reads, reads)
+        for service in [wheel, quit, cut] {
+            XCTAssertEqual(service.starts, 1)
+            XCTAssertEqual(service.stops, 0)
+        }
+        try await app.send(.shutdown)
+    }
+
     func testUnsupportedBuildAndInterruptedWrite() async throws {
         let f = try BadgeFixture()
         defer { try? FileManager.default.removeItem(at: f.directory) }
