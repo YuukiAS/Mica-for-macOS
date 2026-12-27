@@ -40,7 +40,8 @@ inspect() {
     local path="$out/$1"
     local mode="$2"
     shift 2
-    MICA_TEST_ROOT="$path" MICA_INSPECT="$mode" "$exe" "$@"
+    mkdir -p "$path/home"
+    HOME="$path/home" CFFIXED_USER_HOME="$path/home" MICA_TEST_ROOT="$path" MICA_INSPECT="$mode" "$exe" "$@"
 }
 if [[ "${1:-}" == --review ]]; then
     shift
