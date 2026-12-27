@@ -210,7 +210,10 @@ enum Isolation {
         }
     }
 
+    private static var mouseSequence = 0
+
     private static func click(_ text: String, in win: NSWindow) async throws {
+        win.contentView?.layoutSubtreeIfNeeded()
         guard let rect = actions(win).first(where: { $0.0 == text })?.1, !rect.isEmpty,
               let view = win.contentView, view.bounds.contains(rect) else {
             print("Missing visible control", text)
@@ -220,14 +223,18 @@ enum Isolation {
         func mouse(_ type: NSEvent.EventType) throws -> NSEvent {
             guard let event = NSEvent.mouseEvent(with: type, location: .init(x: rect.midX, y: rect.midY),
                 modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
-                windowNumber: win.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)
+                windowNumber: win.windowNumber, context: nil, eventNumber: mouseSequence, clickCount: 1,
+                pressure: type == .leftMouseDown ? 1 : 0)
             else { throw BackendError.unavailable }
             return event
         }
+        // Send a single ordered pair through this process's event queue. Directly
+        // dispatching just the down event can leave NSApp.currentEvent stale.
+        mouseSequence += 1
         let press = try mouse(.leftMouseDown)
-        // AppKit tracking can consume the release synchronously.
-        NSApp.postEvent(try mouse(.leftMouseUp), atStart: true)
-        win.sendEvent(press)
+        let release = try mouse(.leftMouseUp)
+        NSApp.postEvent(press, atStart: false)
+        NSApp.postEvent(release, atStart: false)
         try await settle()
     }
 
