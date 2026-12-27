@@ -51,7 +51,13 @@ final class CutService: FeatureService {
                 guard input == shortcut, self.io.ready else { return false }
                 try self.begin(nil)
                 return true
-            } catch { report(.failed(error as? BackendError ?? .unavailable)); return false }
+            } catch {
+                // Focus can change after the first readiness check. Discard the
+                // selection, but let the installed listener handle the next key.
+                self.clear()
+                report(.notice(error as? BackendError ?? .unavailable))
+                return false
+            }
         }, failure: { report(.failed(.unavailable)) })
     }
 

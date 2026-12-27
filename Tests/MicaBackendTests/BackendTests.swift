@@ -57,6 +57,15 @@ func makeBackend(_ store: any MicaPreferencesStore, _ system: FakeSetup,
 }
 
 @MainActor
+func waitForEvent(_ observed: () -> Bool, file: StaticString = #filePath, line: UInt = #line) async throws {
+    let until = ContinuousClock.now + .seconds(2)
+    while !observed() && ContinuousClock.now < until {
+        try await Task.sleep(for: .milliseconds(5))
+    }
+    XCTAssertTrue(observed(), "Event not delivered", file: file, line: line)
+}
+
+@MainActor
 final class BackendTests: XCTestCase {
     func testPublicLifecycleAndPartialCoverage() async throws {
         let setup = FakeSetup(), finder = Probe(), store = FaultStore()

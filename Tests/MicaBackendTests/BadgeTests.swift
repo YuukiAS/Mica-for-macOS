@@ -6,10 +6,17 @@ import XCTest
 
 @MainActor
 private final class SyntheticFocus: FocusSource {
-    var accessible = true
+    var allowRead = true
+    func checkAccess() throws {
+        guard allowRead else { throw BackendError.setup(.fullDiskAccess) }
+    }
     var mode = "work"
     var changed: Callback?
+    var partial = false
+    var reads = 0
     func read() throws -> FocusObservation {
+        reads += 1
+        if partial { return FocusDecoder.decode(assertions: Data("{".utf8)) }
         let records = mode.isEmpty ? "[]" : #"[{"assertionDetails":{"assertionDetailsModeIdentifier":"\#(mode)"}}]"#
         return FocusDecoder.decode(assertions: Data(#"{"header":{"version":8},"data":[{"storeAssertionRecords":\#(records)}]}"#.utf8))
     }
@@ -42,12 +49,12 @@ private final class BadgeFixture {
                                    selectedFocuses: [.init(identifier: "work")])
     }
 
-    func coordinator(_ build: String = "26A434") throws -> BadgeCoordinator {
+    func coordinator(_ build: String = "26A434", source: (any FocusSource)? = nil) throws -> BadgeCoordinator {
         try BadgeCoordinator(platform: .init(version: .init(majorVersion: 27, minorVersion: 0, patchVersion: 0),
                                              build: build, architecture: "arm64"),
             store: FileNotificationStore(url: file, usePreferencesService: false, useContainerPreferences: false),
             journal: FileJournalStore(url: directory.appendingPathComponent("recovery/journal")),
-            refresher: refresh, focus: focus, delay: .zero, interval: 0)
+            refresher: refresh, focus: source ?? focus, delay: .zero, interval: 0)
     }
 
     func flags() throws -> [Int64] {
@@ -57,6 +64,69 @@ private final class BadgeFixture {
 
 @MainActor
 final class BadgeTests: XCTestCase {
+    func testFocusWatcherDebouncesAndSurvivesPartialSnapshot() async throws {
+        let f = try BadgeFixture()
+        defer { try? FileManager.default.removeItem(at: f.directory) }
+        let app = makeBackend(f.store, f.setup, badges: try f.coordinator())
+        try await app.send(.start)
+        try await app.send(.change(.module(.noBadge, true)))
+        let before = app.state.badgeStatus
+        XCTAssertEqual(before.hidden, 1)
+        f.focus.partial = true
+        for _ in 0..<5 { f.focus.changed?() }
+        try await waitForEvent { app.state.lastError != nil || !app.state.running.contains(.module(.noBadge)) }
+        XCTAssertEqual(f.focus.reads, 2)
+        XCTAssertEqual(app.state.lastError, .invalidSnapshot)
+        XCTAssertTrue(app.state.running.contains(.module(.noBadge)))
+        XCTAssertEqual(app.state.badgeStatus, before)
+        XCTAssertEqual(try f.flags(), [5, 5, 15])
+        f.focus.partial = false
+        f.focus.mode = "other"
+        try XCTUnwrap(f.focus.changed)()
+        try await waitForEvent { app.state.badgeStatus.active == ["other"] }
+        XCTAssertEqual(f.focus.reads, 3)
+        XCTAssertEqual(try f.flags(), [7, 5, 15])
+        XCTAssertFalse(app.state.recoveryPending)
+        XCTAssertNil(app.state.lastError)
+        f.focus.allowRead = false
+        f.focus.changed?()
+        try await waitForEvent { app.state.failures[.module(.noBadge)] == .setup(.fullDiskAccess) }
+        XCTAssertNil(f.focus.changed)
+        XCTAssertFalse(app.state.running.contains(.module(.noBadge)))
+        XCTAssertEqual(try f.flags(), [7, 5, 15])
+        try await app.send(.shutdown)
+    }
+
+    func testFocusFileReplacementPreservesSuppressionUntilValidRead() async throws {
+        let f = try BadgeFixture()
+        defer { try? FileManager.default.removeItem(at: f.directory) }
+        let directory = f.directory.appendingPathComponent("Focus")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+        let file = directory.appendingPathComponent("Assertions.json")
+        let records = #"[{"assertionDetails":{"assertionDetailsModeIdentifier":"work"}}]"#
+        func write(_ records: String) throws {
+            try Data(#"{"header":{"version":8},"data":[{"storeAssertionRecords":\#(records)}]}"#.utf8)
+                .write(to: file, options: .atomic)
+        }
+        try write(records)
+        let focus = DiskFocus(directory: directory, notificationURL: f.file)
+        let app = makeBackend(f.store, f.setup, badges: try f.coordinator(source: focus))
+        try await app.send(.start)
+        try await app.send(.change(.module(.noBadge, true)))
+        XCTAssertEqual(try f.flags(), [5, 5, 15])
+        try FileManager.default.removeItem(at: file)
+        try await waitForEvent { app.state.lastError != nil || !app.state.running.contains(.module(.noBadge)) }
+        XCTAssertEqual(app.state.lastError, .invalidSnapshot)
+        XCTAssertEqual(app.state.badgeStatus.active, ["work"])
+        XCTAssertEqual(try f.flags(), [5, 5, 15])
+        guard app.state.running.contains(.module(.noBadge)) else { return XCTFail("Watcher stopped") }
+        try write("[]")
+        try await waitForEvent { app.state.badgeStatus.active == [] }
+        XCTAssertNil(app.state.lastError)
+        XCTAssertEqual(try f.flags(), [7, 5, 15])
+        try await app.send(.shutdown)
+    }
+
     func testScopeFocusRevocationAndRestart() async throws {
         let f = try BadgeFixture()
         defer { try? FileManager.default.removeItem(at: f.directory) }
@@ -75,7 +145,7 @@ final class BadgeTests: XCTestCase {
         config.managedApplications = [.init(bundleIdentifier: "c")]
         try await app.send(.change(.badges(config)))
         XCTAssertEqual(try f.flags(), [7, 5, 13])
-        f.focus.accessible = false
+        f.focus.allowRead = false
         f.setup.grants = []
         try await app.send(.recheck)
         try await app.send(.change(.module(.noBadge, false)))
@@ -84,7 +154,7 @@ final class BadgeTests: XCTestCase {
         let next = makeBackend(f.store, f.setup, badges: try f.coordinator())
         try await next.send(.start)
         XCTAssertTrue(next.state.recoveryPending)
-        f.focus.accessible = true
+        f.focus.allowRead = true
         f.setup.grants = [.fullDiskAccess]
         try await next.send(.restoreBadges)
         XCTAssertFalse(next.state.recoveryPending)
