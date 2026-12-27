@@ -188,7 +188,7 @@ struct Settings: View {
         .font(.system(size: 13))
         .foregroundStyle(Palette.ink)
         .background(Palette.surface)
-        .tint(.accentColor)
+        .tint(Palette.action)
         .transaction { if reduceMotion { $0.disablesAnimations = true } }
         .onExitCommand { model.escape() }
         .onChange(of: model.page) { _, new in

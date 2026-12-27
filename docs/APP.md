@@ -22,7 +22,7 @@
 
 按 [外置构建规则](BACKEND.md#首次编译前先控制资源) 和 LCI 的 `mac-mini/storage/README.md` 执行。先只读确认当前机器、真实外置 APFS 挂载、可写性、剩余空间、Xcode、Swift 与 SDK。外置盘缺失或身份变化时继续静态工作，停止构建和外置写入，禁止回落到内置盘。
 
-- Mac mini 复用 `/Volumes/TiPlus7100S/Dev/Toolchains/Apple/Xcode.app`，仅为本次进程设置 `DEVELOPER_DIR`。沿用外置 `Dev/Builds/Mica-for-macOS` 下的 `MICA_BUILD_ROOT` 和 SwiftPM 增量缓存。Xcode 显式传外置 `-derivedDataPath`、外置包缓存和结果路径，指定外置 `TMPDIR` 与模块缓存。构建前后查实际落点。保留源码和小型工程文件，产物与截图留外置盘。
+- Mac mini 复用 `<外置盘>/Dev/Toolchains/Apple/Xcode.app`，仅为本次进程设置 `DEVELOPER_DIR`。沿用外置 `Dev/Builds/Mica-for-macOS` 下的 `MICA_BUILD_ROOT` 和 SwiftPM 增量缓存。Xcode 显式传外置 `-derivedDataPath`、外置包缓存和结果路径，指定外置 `TMPDIR` 与模块缓存。构建前后查实际落点。保留源码和小型工程文件，产物与截图留外置盘。
 - 只保留一个主执行会话。独立审阅者依次只读检查，共享同一资源预算。安装后换会话沿用原进度，旧会话停止执行。构建、测试、渲染和审阅中的重操作全程串行。SwiftPM 用 `--jobs 1 --no-parallel`，xcodebuild 用 `-jobs 1 -parallel-testing-enabled NO`，Swift 驱动也限制单作业。仅构建本机 macOS，使用现有工具、SDK、本地包和系统框架。关闭自动拉包与签名注册。避免 Xcode GUI、模拟器、并发构建、完整重复克隆和工具链下载。
 - 每批操作前及构建中轻量检查内外盘、内存压力和交换空间趋势。压力告警或交换空间持续显著增长时暂停新增重活，严重压力、掉盘或内置可用低于约 30 GB 时停止自己的重活。恢复正常后串行续做。禁止施压、终止他人进程或清理全局缓存。
 

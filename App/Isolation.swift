@@ -50,14 +50,25 @@ enum Isolation {
 
     static func preflight() {
         guard let mode = env["MICA_INSPECT"],
-              ["cold", "workflow", "matrix", "interactive", "review", "recovery"].contains(mode) else { exit(9) }
+              ["cold", "workflow", "matrix", "interactive", "review", "recovery", "startupFailure"].contains(mode) else { exit(9) }
         _ = root
         print("ISOLATED_START mode=\(mode)")
         // Bound even a modal run-loop stall to this process.
         if mode != "interactive" { alarm(mode == "matrix" ? 180 : 45) }
     }
 
+    static func closeFailureWindow(_ delegate: ApplicationDelegate) async {
+        try? await settle()
+        guard delegate.model == nil, let win = delegate.window, win.isVisible,
+              delegate.applicationShouldTerminateAfterLastWindowClosed(NSApp),
+              elements(win).contains(where: { $0.label == Words.loadError.text || $0.value == Words.loadError.text }),
+              setup.checked.isEmpty, setup.guided.isEmpty else { exit(60) }
+        // AppKit must terminate this process. The preflight alarm catches a lingering app.
+        win.performClose(nil)
+    }
+
     static func make() throws -> MicaBackend {
+        if env["MICA_INSPECT"] == "startupFailure" { throw BackendError.unavailable }
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         return try io.backend(store: FileMicaPreferencesStore(fileURL: root.appendingPathComponent("prefs.json")),
             setup: setup, wheel: Service(), autoQuit: Service(), badges: badges)
@@ -262,7 +273,11 @@ enum Isolation {
             try await click(Words.enabled.text, in: win)
             guard model.prefs.modules.autoQuit, !model.state.running.contains(.module(.autoQuit)) else { exit(42) }
             let setupLabel = Words.setupAction.format(Words.autoQuit.text, Words.ax.text)
-            guard actions(win).contains(where: { $0.0 == setupLabel }), setup.guided.isEmpty else { exit(43) }
+            guard setup.guided.isEmpty else { exit(43) }
+            try await click(setupLabel, in: win)
+            guard setup.guided == [.accessibility], !model.state.running.contains(.module(.autoQuit))
+            else { exit(43) }
+            setup.guided.removeAll()
             setup.granted.insert(.accessibility)
             model.refresh()
             try await settle()
@@ -280,7 +295,7 @@ enum Isolation {
             setup.granted.remove(.accessibility)
             try await model.backend.send(.change(.module(.autoQuit, false)))
             try await settle()
-            print("workflow width=\(width) clicks=6 keys=2 scrolls=0")
+            print("workflow width=\(width) clicks=7 keys=2 scrolls=0")
         }
         // Exercise a row that moves into the attention group after a switch.
         // Each press is sent once, with a postcondition before the next press.

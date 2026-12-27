@@ -49,6 +49,8 @@ if [[ "${1:-}" == --review ]]; then
     inspect review review "$@"
     exit
 fi
+inspect failure-manual startupFailure
+inspect failure-background startupFailure --background
 inspect lifecycle cold
 inspect lifecycle cold --background
 mkdir "$out/recovery"

@@ -69,10 +69,17 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
             }
         } catch {
             #if MICA_ISOLATION
-            exit(10)
-            #else
-            if !background { showSettings() }
+            guard Isolation.env["MICA_INSPECT"] == "startupFailure" else { exit(10) }
             #endif
+            // An accessory app without a backend has no reason to stay hidden.
+            if background && !manualRequest {
+                NSApp.terminate(nil)
+            } else {
+                showSettings()
+                #if MICA_ISOLATION
+                Task { await Isolation.closeFailureWindow(self) }
+                #endif
+            }
         }
     }
 
@@ -118,7 +125,7 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
         #endif
     }
 
-    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { model == nil }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard let model else { return .terminateNow }

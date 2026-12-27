@@ -99,6 +99,8 @@ final class AreaPicker {
     init(completion: @escaping (CaptureArea?) -> Void) { self.completion = completion }
 
     func show() {
+        // A global shortcut may arrive while another application owns the keyboard.
+        NSApp.activate()
         for screen in NSScreen.screens {
             guard let display = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber else { continue }
             let panel = SelectionPanel(contentRect: screen.frame, styleMask: [.borderless],

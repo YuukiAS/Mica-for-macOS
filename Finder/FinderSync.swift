@@ -5,19 +5,31 @@ import OSLog
 // Finder owns this object. Only the receiver and data-only menu sources are
 // shared with the host. No settings process or system adapter starts here.
 final class FinderSync: FIFinderSync {
-    private let presenter: MenuPresenter?
+    // PlugInKit may construct the extension off the main thread. A menu
+    // arriving before the scheduled start uses the same lazy receiver.
+    @MainActor
+    private final class Presentation {
+        nonisolated init() {}
+        lazy var presenter = MenuPresenter()
+    }
+
+    private let presentation = Presentation()
 
     override init() {
-        presenter = Thread.isMainThread ? MainActor.assumeIsolated { MenuPresenter() } : nil
         super.init()
+        if Thread.isMainThread {
+            MainActor.assumeIsolated { [presentation] in _ = presentation.presenter }
+        } else {
+            Task { @MainActor [weak presentation] in _ = presentation?.presenter }
+        }
     }
 
     override func menu(for menuKind: FIMenuKind) -> NSMenu? {
-        guard Thread.isMainThread, let presenter else { return nil }
+        guard Thread.isMainThread else { return nil }
         // Finder's synchronous ObjC callback has no isolation annotation.
         // The menu stays on this stack, never captured by a task or sent to another queue.
         nonisolated(unsafe) var result: NSMenu?
-        MainActor.assumeIsolated { result = presenter.menu(for: menuKind) }
+        MainActor.assumeIsolated { [presentation] in result = presentation.presenter.menu(for: menuKind) }
         return result
     }
 }
