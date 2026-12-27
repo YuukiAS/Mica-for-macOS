@@ -19,13 +19,14 @@ if [[ "$#" == 0 ]]; then
     bash scripts/build-candidate.sh Release unsigned
     ready
     bash scripts/build-candidate.sh Isolation unsigned
-elif [[ "$#" != 1 || "$1" != --inspect-only ]]; then
+elif [[ "$1" != --review && ( "$#" != 1 || "$1" != --inspect-only ) ]]; then
     exit 2
 fi
 products="$root/xcode/DerivedData/Build/Products"
 exe="$products/Debug/Mica.app/Contents/MacOS/Mica"
 # A normal Debug or Release target must never be opened by this script.
 LC_ALL=C grep -aFq MICA_TEST_ROOT "$exe"
+LC_ALL=C grep -aFq 'ISOLATED_START mode=' "$exe"
 if LC_ALL=C grep -aFq MICA_TEST_ROOT "$products/Release/Mica.app/Contents/MacOS/Mica"; then
     exit 3
 else
@@ -41,6 +42,12 @@ inspect() {
     shift 2
     MICA_TEST_ROOT="$path" MICA_INSPECT="$mode" "$exe" "$@"
 }
+if [[ "${1:-}" == --review ]]; then
+    shift
+    mkdir "$out/review"
+    inspect review review "$@"
+    exit
+fi
 inspect lifecycle cold
 inspect lifecycle cold --background
 inspect workflow workflow

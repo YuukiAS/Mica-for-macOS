@@ -9,11 +9,13 @@ import MicaCore
 @MainActor
 enum Isolation {
     final class Setup: SystemSetup {
+        var checked = [MicaSetupRequirement]()
         var granted = Set<MicaSetupRequirement>()
         var guided = [MicaSetupRequirement]()
         var login = LoginStatus.disabled
         func status(_ requirement: MicaSetupRequirement, preferences: MicaPreferences) -> MicaSetupStatus {
-            granted.contains(requirement) ? .satisfied : .missing
+            checked.append(requirement)
+            return granted.contains(requirement) ? .satisfied : .missing
         }
         func guide(_ requirement: MicaSetupRequirement) throws { guided.append(requirement) }
         func registerLogin(_ enabled: Bool) throws { login = enabled ? .registered : .disabled }
@@ -39,11 +41,21 @@ enum Isolation {
     static let root: URL = {
         guard let path = env["MICA_TEST_ROOT"], let build = env["MICA_BUILD_ROOT"],
               build.hasPrefix("/"), path.hasPrefix(build + "/private/"), !path.contains(".."),
+              FileManager.default.isWritableFile(atPath: path),
               URL(fileURLWithPath: path).resolvingSymlinksInPath().path == path else {
-            fatalError("Missing isolation root")
+            exit(9)
         }
         return URL(fileURLWithPath: path, isDirectory: true)
     }()
+
+    static func preflight() {
+        guard let mode = env["MICA_INSPECT"],
+              ["cold", "workflow", "matrix", "interactive", "review"].contains(mode) else { exit(9) }
+        _ = root
+        print("ISOLATED_START mode=\(mode)")
+        // Bound even a modal run-loop stall to this process.
+        if mode != "interactive" { alarm(mode == "matrix" ? 180 : 45) }
+    }
 
     static func make() throws -> MicaBackend {
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
@@ -55,6 +67,12 @@ enum Isolation {
         guard let model = delegate.model else { exit(10) }
         do {
             try await settle()
+            if env["MICA_INSPECT"] == "review" {
+                try await review(delegate)
+                // Let the main queue unwind before AppKit enters its modal termination loop.
+                RunLoop.main.perform { MainActor.assumeIsolated { NSApp.terminate(nil) } }
+                return
+            }
             if background {
                 guard delegate.window == nil, setup.guided.isEmpty else { exit(11) }
                 _ = delegate.applicationShouldHandleReopen(NSApp, hasVisibleWindows: false)
@@ -94,25 +112,73 @@ enum Isolation {
         }
     }
 
+    // Each argument is a local window action. Only the application sees these NSEvents.
+    // Do not pre-navigate, grant permissions, or change the backend behind the reviewer.
+    private static func review(_ delegate: ApplicationDelegate) async throws {
+        let steps = CommandLine.arguments.dropFirst().filter { $0 != "--background" }
+        for (index, step) in ([""] + steps).enumerated() {
+            if step == "reopen" {
+                _ = delegate.applicationShouldHandleReopen(NSApp, hasVisibleWindows: delegate.window?.isVisible == true)
+            } else if !step.isEmpty {
+                guard let win = delegate.window, win.isVisible else { exit(51) }
+                switch step {
+                case "close": win.performClose(nil)
+                case "esc": try await key(53, character: "\u{1b}", in: win)
+                case "tab": try await key(48, character: "\t", in: win)
+                default: try await click(step, in: win)
+                }
+            }
+            try await settle()
+            if let win = delegate.window, win.isVisible {
+                try snapshot(win, id: "step-\(index)")
+                print("step-\(index)", actions(win).map { $0.0 })
+            } else {
+                print("step-\(index) no visible window")
+            }
+        }
+    }
+
     private static func settle() async throws { try await Task.sleep(for: .milliseconds(180)) }
 
     // Send only local NSEvents to this isolated NSWindow. No event tap,
     // CGEvent posting, cross-process accessibility or desktop capture.
-    private static func actions(_ win: NSWindow) -> [(String, NSRect)] {
-        var result: [(String, NSRect)] = []
-        var visited = Set<ObjectIdentifier>()
-        func visit(_ item: Any, _ depth: Int) {
-            guard depth < 40, let node = item as? NSAccessibilityProtocol,
-                  visited.insert(ObjectIdentifier(node)).inserted else { return }
-            let role = node.accessibilityRole()
-            if role == .button || role == .checkBox || role?.rawValue == "AXSwitch" {
-                let label = node.accessibilityLabel() ?? node.accessibilityTitle() ?? ""
-                result.append((label, win.convertFromScreen(node.accessibilityFrame())))
-            }
-            for child in node.accessibilityChildren() ?? [] { visit(child, depth + 1) }
+    // SwiftUI supplies accessibility nodes that implement the AppKit selectors
+    // without formally adopting NSAccessibilityProtocol. Walk only this content view.
+    private struct Element {
+        let role: NSAccessibility.Role?
+        let label: String
+        let frame: NSRect
+        let value: String
+        let focused: Bool
+        let enabled: Bool
+    }
+
+    private static func elements(_ win: NSWindow) -> [Element] {
+        var result: [Element] = []
+        var visited: [ObjectIdentifier: AnyObject] = [:]
+        func visit(_ node: AnyObject, _ depth: Int) {
+            guard depth < 40, visited.updateValue(node, forKey: ObjectIdentifier(node)) == nil else { return }
+            // Several AppKit protocols declare this selector with different return types.
+            let selector = #selector(NSAccessibilityProtocol.accessibilityValue)
+            let value = node.responds(to: selector) ? node.perform(selector)?.takeUnretainedValue() : nil
+            let label = node.accessibilityLabel?() ?? node.accessibilityTitle?() ?? ""
+            result.append(Element(role: node.accessibilityRole?(), label: label,
+                frame: win.convertFromScreen(node.accessibilityFrame?() ?? .zero),
+                value: (value as? NSNumber)?.stringValue ?? (value as? String ?? ""),
+                focused: node.isAccessibilityFocused?() ?? false,
+                enabled: node.isAccessibilityEnabled?() ?? false))
+            for child in node.accessibilityChildren?() ?? [] { visit(child as AnyObject, depth + 1) }
         }
         if let view = win.contentView { visit(view, 0) }
         return result
+    }
+
+    private static func actions(_ win: NSWindow) -> [(String, NSRect)] {
+        elements(win).compactMap { element in
+            let role = element.role
+            guard role == .button || role == .checkBox || role?.rawValue == "AXSwitch" else { return nil }
+            return (element.label, element.frame)
+        }
     }
 
     private static func click(_ text: String, in win: NSWindow) async throws {
@@ -328,21 +394,11 @@ enum Isolation {
         view.cacheDisplay(in: view.bounds, to: bitmap)
         guard let png = bitmap.representation(using: .png, properties: [:]) else { exit(22) }
         try png.write(to: root.appendingPathComponent(id + ".png"))
-        var nodes: [[String: String]] = []
-        var visited = Set<ObjectIdentifier>()
-        func walk(_ value: Any, depth: Int) {
-            guard let node = value as? NSAccessibilityProtocol, depth < 40,
-                  visited.insert(ObjectIdentifier(node)).inserted else { return }
-            let role = node.accessibilityRole()?.rawValue ?? ""
-            let label = node.accessibilityLabel() ?? node.accessibilityTitle() ?? ""
-            let text = node.accessibilityValue() as? String ?? ""
-            let number = node.accessibilityValue() as? NSNumber
-            nodes.append(["focus": String(node.isAccessibilityFocused()), "enabled": String(node.isAccessibilityEnabled()),
-                          "role":role, "label":label, "value":number?.stringValue ?? text,
-                          "frame":NSStringFromRect(win.convertFromScreen(node.accessibilityFrame()))])
-            for child in node.accessibilityChildren() ?? [] { walk(child, depth: depth+1) }
+        let nodes = elements(win).map { node in
+            ["focus": String(node.focused), "enabled": String(node.enabled),
+             "role": node.role?.rawValue ?? "", "label": node.label, "value": node.value,
+             "frame": NSStringFromRect(node.frame)]
         }
-        walk(view,depth:0)
         let record: [String: Any] = ["id":id, "points":NSStringFromRect(view.bounds),
             "scale":win.backingScaleFactor,"pixels":[bitmap.pixelsWide,bitmap.pixelsHigh],"tree":nodes]
         try JSONSerialization.data(withJSONObject: record,options:[.sortedKeys,.prettyPrinted])

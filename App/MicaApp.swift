@@ -6,6 +6,12 @@ import MicaBackend
 @MainActor
 enum MicaApp {
     static func main() {
+        #if MICA_ISOLATION
+        Isolation.preflight()
+        #else
+        // Refuse a misdirected inspection before touching any production service.
+        guard ProcessInfo.processInfo.environment["MICA_INSPECT"] == nil else { exit(9) }
+        #endif
         let app = NSApplication.shared
         let delegate = ApplicationDelegate()
         app.delegate = delegate
@@ -45,7 +51,11 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
                 #endif
             }
         } catch {
+            #if MICA_ISOLATION
+            exit(10)
+            #else
             if !background { showSettings() }
+            #endif
         }
     }
 
@@ -81,8 +91,11 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
             win.center()
             window = win
         }
+        #if MICA_ISOLATION
+        // Keep the real window behind the user's windows without activating this process.
+        window?.orderBack(nil)
+        #else
         window?.makeKeyAndOrderFront(nil)
-        #if !MICA_ISOLATION
         NSApp.activate()
         #endif
     }

@@ -9,7 +9,8 @@ temp="$(cd "$TMPDIR" && pwd -P)"
 [[ "$root" == /* && "$root" != / && "$root" == "$MICA_BUILD_ROOT" && -w "$root" && "$temp" == "$root/"* ]] || exit 2
 case "${1:-Release}" in
     Release) config=Release; flags=() ;;
-    Isolation) config=Debug; flags=("SWIFT_ACTIVE_COMPILATION_CONDITIONS=DEBUG MICA_ISOLATION") ;;
+    # Keep the inspection marker in the executable, not Xcode's debug dylib.
+    Isolation) config=Debug; flags=(ENABLE_DEBUG_DYLIB=NO "SWIFT_ACTIVE_COMPILATION_CONDITIONS=DEBUG MICA_ISOLATION") ;;
     *) echo "Expected Release or Isolation" >&2; exit 2 ;;
 esac
 if [[ "${2:-unsigned}" == unsigned ]]; then
