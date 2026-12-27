@@ -8,9 +8,15 @@ final class PreferenceWriter {
     let store: any MicaPreferencesStore
     init(_ store: any MicaPreferencesStore) { self.store = store }
 
-    func read() throws -> MicaPreferences {
+    func read(requireExisting: Bool = false) throws -> MicaPreferences {
         do {
-            let value = try store.load()
+            let value: MicaPreferences
+            if requireExisting, let file = store as? FileMicaPreferencesStore {
+                // Only startup may interpret a missing file as a fresh install.
+                value = try MicaPreferencesCodec.decode(Data(contentsOf: file.fileURL))
+            } else {
+                value = try store.load()
+            }
             guard value.schemaVersion <= MicaPreferences.currentSchemaVersion else {
                 throw BackendError.newerSchema(value.schemaVersion)
             }

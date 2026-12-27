@@ -44,6 +44,11 @@ public struct BackendState: Sendable {
     public internal(set) var badgeStatus = BadgeStatus()
     public internal(set) var recoveryPending = false
     public internal(set) var lastError: BackendError?
+    public internal(set) var preferenceIssue: BackendError?
+    public var canReloadPreferences: Bool {
+        if case .progress = file { return false }
+        return preferenceIssue != nil && !capture.isInProgress
+    }
     public internal(set) var retryID: UUID?
     public internal(set) var settingUndo: SettingUndo?
     public var undoID: UUID? { settingUndo?.id }
@@ -91,7 +96,7 @@ public protocol BadgeService: FeatureService {
 }
 
 public enum BackendAction: Sendable {
-    case start, shutdown, recheck, restoreBadges
+    case start, shutdown, recheck, restoreBadges, reloadPreferences
     case change(Change), guide(MicaSetupRequirement)
     case undo(UUID), retry(UUID)
 }
@@ -202,7 +207,7 @@ public final class MicaBackend {
             let failure = error as? BackendError ?? .unavailable
             if keepRetry { throw failure }
             state.lastError = failure
-            if failure != .staleOperation {
+            if failure != .staleOperation && failure != state.preferenceIssue {
                 // A login change can fail after its preference was committed.
                 // Reapply that intent, never replay a consumed undo ticket.
                 retry = failure == .registration ? .change(.login(state.preferences.launchAtLogin)) : request
@@ -223,6 +228,7 @@ public final class MicaBackend {
             }
         case .shutdown:
             state.started = false
+            state.preferenceIssue = nil
             watchVolumes(false)
             state.settingUndo = nil
             undo = nil
@@ -232,11 +238,26 @@ public final class MicaBackend {
         default:
             guard state.started else { throw BackendError.notStarted }
         }
+        if case .reloadPreferences = action {
+            guard state.canReloadPreferences else { throw BackendError.staleOperation }
+            // Read again on the user's click. Never commit the rejected edit
+            // or register a login item from a preference found on disk.
+            do { state.preferences = try writer.read(requireExisting: true) }
+            catch let failure as BackendError {
+                state.preferenceIssue = failure
+                throw failure
+            }
+            state.preferenceIssue = nil
+            state.login = setup.login
+            await reconcile()
+            return
+        }
         let old = state.preferences
         var value = old
         var nextUndo: SettingUndo?
         switch action {
         case .change(let edit):
+            guard state.preferenceIssue == nil else { throw BackendError.staleOperation }
             let target = try apply(edit, to: &value)
             nextUndo = SettingUndo(target: target, isRedo: false)
         case .undo(let id):
@@ -269,7 +290,17 @@ public final class MicaBackend {
             }
         }
         if value != old {
-            state.preferences = try writer.commit(value, replacing: old)
+            do { state.preferences = try writer.commit(value, replacing: old) }
+            catch let failure as BackendError {
+                // A failed save can retry the same edit. A changed or
+                // unreadable base requires an explicit reload instead.
+                if failure != .saveFailed {
+                    state.preferenceIssue = failure
+                    state.settingUndo = nil
+                    undo = nil
+                }
+                throw failure
+            }
             undo = old
             state.settingUndo = nextUndo
         }

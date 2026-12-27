@@ -239,7 +239,19 @@ struct Settings: View {
     }
 
     @ViewBuilder private var feedback: some View {
-        if let message = model.problem ?? model.state.lastError.map(SettingsModel.message) {
+        if let issue = model.state.preferenceIssue {
+            let message: Words = switch issue {
+            case .staleOperation: .preferencesChanged
+            case .newerSchema: .future
+            default: .reloadFailed
+            }
+            HStack {
+                Text(message.text).foregroundStyle(Palette.warning)
+                Spacer()
+                Action(.reloadSettings) { model.send(.reloadPreferences) }
+                    .disabled(!model.state.canReloadPreferences)
+            }
+        } else if let message = model.problem ?? model.state.lastError.map(SettingsModel.message) {
             HStack {
                 Text(message.text).foregroundStyle(Palette.warning)
                 Spacer()

@@ -56,7 +56,7 @@ enum Isolation {
     static func preflight() {
         guard let mode = env["MICA_INSPECT"],
               ["cold", "workflow", "matrix", "interactive", "review", "recovery",
-               "startupFailure", "navigation", "folders", "badges", "autoQuit", "ctrlWheel"].contains(mode) else { exit(9) }
+               "startupFailure", "navigation", "folders", "badges", "autoQuit", "ctrlWheel", "preferences"].contains(mode) else { exit(9) }
         _ = root
         print("ISOLATED_START mode=\(mode)")
         // Bound even a modal run-loop stall to this process.
@@ -77,6 +77,13 @@ enum Isolation {
         if env["MICA_INSPECT"] == "startupFailure" { throw BackendError.unavailable }
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         let store = FileMicaPreferencesStore(fileURL: root.appendingPathComponent("prefs.json"))
+        if env["MICA_INSPECT"] == "preferences" {
+            setup.granted = [.accessibility]
+            if CommandLine.arguments.last == "edit" {
+                let legacy = #"{"schemaVersion":1,"modules":{"autoQuit":true},"autoQuit":{"allowlist":["com.colliderli.iina"]}}"#
+                try Data(legacy.utf8).write(to: store.fileURL, options: .withoutOverwriting)
+            }
+        }
         var service: any BadgeService = badges
         if env["MICA_INSPECT"] == "badges" {
             let phase = CommandLine.arguments.last
@@ -114,7 +121,9 @@ enum Isolation {
             guard delegate.window === win, win.isVisible else { exit(14) }
             try await settle()
             if env["MICA_INSPECT"] == "interactive" { return }
-            if env["MICA_INSPECT"] == "ctrlWheel" {
+            if env["MICA_INSPECT"] == "preferences" {
+                try await preferencesWorkflow(win, model)
+            } else if env["MICA_INSPECT"] == "ctrlWheel" {
                 try await wheelWorkflow(win, model)
             } else if env["MICA_INSPECT"] == "autoQuit" {
                 try await autoQuitWorkflow(win, model)
@@ -363,6 +372,90 @@ enum Isolation {
             win.sendEvent(event)
         }
         try await settle()
+    }
+
+    private static func preferencesWorkflow(_ win: NSWindow, _ model: SettingsModel) async throws {
+        win.setFrame(NSRect(x: 60, y: 80, width: 700, height: 520), display: true)
+        try await settle()
+        let store = FileMicaPreferencesStore(fileURL: root.appendingPathComponent("prefs.json"))
+        let id = "com.colliderli.iina", other = "example.writer"
+        let reload = Words.reloadSettings.text
+        if CommandLine.arguments.last == "reopen" {
+            guard model.prefs == (try store.load()), model.prefs.revision == 4,
+                  model.prefs.modules == MicaModuleToggles(autoQuit: true),
+                  model.prefs.autoQuit.monitored == [other], model.prefs.autoQuit.excluded == [id],
+                  model.prefs.clickMate.features.finderCut, model.prefs.launchAtLogin,
+                  model.state.running == [.module(.autoQuit)], model.state.login == .disabled,
+                  model.state.preferenceIssue == nil, model.state.undoID == nil,
+                  setup.guided.isEmpty else { exit(146) }
+            try await click(Words.list.text, in: win)
+            guard actions(win).contains(where: { $0.0 == Words.resumeApp.format(name(id)) }),
+                  actions(win).contains(where: { $0.0 == Words.excludeApp.format(name(other)) }) else { exit(150) }
+            try snapshot(win, id: "reopened")
+            print("preferences reopen committed-list excluded no-login")
+            return
+        }
+        guard model.prefs.modules.autoQuit, model.prefs.autoQuit.monitored == [id],
+              model.state.running == [.module(.autoQuit)] else { exit(146) }
+        try await click(Words.list.text, in: win)
+        try await click(Words.excludeApp.format(name(id)), in: win)
+        let saved = try store.load()
+        let json = try JSONSerialization.jsonObject(with: Data(contentsOf: store.fileURL)) as? [String: Any]
+        guard saved == model.prefs, saved.autoQuit.excluded == [id], saved.revision == 1,
+              json?["schemaVersion"] as? Int == MicaPreferences.currentSchemaVersion else { exit(147) }
+        var external = saved
+        external.modules.autoQuit = false
+        external.launchAtLogin = true
+        external.autoQuit.allowlist.insert(other)
+        external.revision += 1
+        try store.save(external)
+        try await click(Words.resumeApp.format(name(id)), in: win)
+        guard model.state.lastError == .staleOperation, model.prefs == saved,
+              try store.load() == external else { exit(148) }
+        model.refresh()
+        try await settle()
+        guard model.state.canReloadPreferences, model.state.undoID == nil, model.state.retryID == nil,
+              model.prefs == saved, model.state.running == [.module(.autoQuit)] else { exit(149) }
+        try snapshot(win, id: "conflict")
+
+        // Preserve the initial conflicting version while exercising absent,
+        // malformed and newer replacements in this run's private directory.
+        let original = root.appendingPathComponent("conflicting.json")
+        try FileManager.default.moveItem(at: store.fileURL, to: original)
+        try await click(reload, in: win)
+        guard model.state.preferenceIssue == .readFailed, model.prefs == saved,
+              !FileManager.default.fileExists(atPath: store.fileURL.path) else { exit(151) }
+        try Data("{".utf8).write(to: store.fileURL, options: .withoutOverwriting)
+        try await click(reload, in: win)
+        guard model.state.preferenceIssue == .corruptPreferences, model.prefs == saved,
+              model.state.running == [.module(.autoQuit)] else { exit(152) }
+        try snapshot(win, id: "unreadable")
+        do { _ = try store.load(); exit(153) } catch is DecodingError {}
+        try FileManager.default.moveItem(at: store.fileURL, to: root.appendingPathComponent("malformed.json"))
+        var latest = external
+        latest.schemaVersion = 9
+        try store.save(latest)
+        try await click(reload, in: win)
+        guard model.state.preferenceIssue == .newerSchema(9), model.prefs == saved,
+              try store.load() == latest else { exit(154) }
+        try snapshot(win, id: "future")
+        latest.schemaVersion = MicaPreferences.currentSchemaVersion
+        latest.clickMate.features.finderCut = true
+        latest.revision += 1
+        try store.save(latest)
+        try await click(reload, in: win)
+        guard model.prefs == latest, try store.load() == latest, model.state.preferenceIssue == nil,
+              model.state.login == .disabled, model.state.running.isEmpty,
+              model.state.undoID == nil, model.state.retryID == nil,
+              !actions(win).contains(where: { $0.0 == reload }) else { exit(155) }
+        try snapshot(win, id: "reloaded")
+        try await click(Words.enabled.text, in: win)
+        latest.modules.autoQuit = true
+        latest.revision += 1
+        guard model.prefs == latest, try store.load() == latest, setup.guided.isEmpty,
+              model.state.running == [.module(.autoQuit)], model.state.login == .disabled,
+              try FileMicaPreferencesStore(fileURL: original).load() == external else { exit(156) }
+        print("preferences edit v1-v2 conflict missing corrupt future reload edit")
     }
 
     private static func wheelWorkflow(_ win: NSWindow, _ model: SettingsModel) async throws {

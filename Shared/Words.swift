@@ -204,6 +204,9 @@ enum Words: String, CaseIterable {
     case future
     case invalid
     case stale
+    case preferencesChanged
+    case reloadSettings
+    case reloadFailed
     case registration
     case notReady
     case container

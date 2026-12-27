@@ -133,6 +133,55 @@ final class BackendTests: XCTestCase {
         XCTAssertEqual(second.state.running, [.module(.ctrlWheel)])
     }
 
+    func testExplicitReloadUsesLatestSnapshotWithoutReplayingRetryOrLogin() async throws {
+        let store = FaultStore(), setup = FakeSetup(), wheel = Probe()
+        setup.grants = [.accessibility]
+        let app = makeBackend(store, setup, wheel: wheel)
+        try await app.send(.start)
+        try await app.send(.change(.module(.autoQuit, true)))
+        let saved = store.saved
+        let undo = try XCTUnwrap(app.state.undoID)
+        store.reject = true
+        do { try await app.send(.change(.module(.ctrlWheel, true))); XCTFail() }
+        catch BackendError.saveFailed {}
+        let retry = try XCTUnwrap(app.state.retryID)
+        XCTAssertNil(app.state.preferenceIssue)
+        XCTAssertEqual(app.state.undoID, undo)
+        XCTAssertEqual(store.saved, saved)
+        store.reject = false
+        // Another writer need not have advanced the revision.
+        store.saved.modules.autoQuit = false
+        do { try await app.send(.retry(retry)); XCTFail() }
+        catch BackendError.staleOperation {}
+        XCTAssertEqual(app.state.preferenceIssue, .staleOperation)
+        XCTAssertNil(app.state.undoID)
+        XCTAssertNil(app.state.retryID)
+        try await app.send(.recheck)
+        XCTAssertTrue(app.state.canReloadPreferences)
+        XCTAssertEqual(app.state.preferences, saved)
+        XCTAssertEqual(app.state.running, [.module(.autoQuit)])
+        store.saved.launchAtLogin = true
+        store.saved.autoQuit.allowlist.insert("example.writer")
+        let latest = store.saved
+        try await app.send(.reloadPreferences)
+        XCTAssertNil(app.state.preferenceIssue)
+        XCTAssertEqual(app.state.preferences, latest)
+        XCTAssertEqual(store.saved, latest)
+        XCTAssertTrue(app.state.running.isEmpty)
+        XCTAssertEqual(setup.login, .disabled)
+        for action in [BackendAction.undo(undo), .retry(retry), .reloadPreferences] {
+            do { try await app.send(action); XCTFail("Old request accepted") }
+            catch BackendError.staleOperation {}
+        }
+        XCTAssertEqual(wheel.starts, 0)
+        try await app.send(.change(.module(.autoQuit, true)))
+        XCTAssertTrue(store.saved.modules.autoQuit)
+        XCTAssertEqual(store.saved.autoQuit.allowlist, latest.autoQuit.allowlist)
+        XCTAssertFalse(store.saved.modules.ctrlWheel)
+        XCTAssertEqual(setup.login, .disabled)
+        try await app.send(.shutdown)
+    }
+
     func testUndoTargetFollowsOnlyTheCommittedSetting() async throws {
         let store = FaultStore()
         let app = makeBackend(store, FakeSetup())

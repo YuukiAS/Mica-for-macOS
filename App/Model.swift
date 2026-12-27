@@ -136,6 +136,10 @@ final class SettingsModel: ObservableObject {
             let snapshot = try await backend.send(action)
             accept(snapshot)
             if case .recheck = action { diagnose() }
+            if case .reloadPreferences = action {
+                copied = nil
+                diagnose()
+            }
         }
     }
 
