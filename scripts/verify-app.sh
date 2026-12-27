@@ -62,12 +62,47 @@ from pathlib import Path
 import sys
 root = Path(sys.argv[1])
 ids = [f'{i:03}' for i in range(1, 19)] + ['001A', '015R', '015A', '014A']
+copy = json.loads(Path("Shared/Copy.json").read_text())
+# A container-only accessibility tree or the previous screen is not a pass.
+scenes = {
+    "001": ("overview", "diskHint", "partial"), "001A": ("overview", "scope", "on"),
+    "002": ("badges", "managed"), "003": ("general", "login", "notRegistered"),
+    "004": ("shortcuts", "conflict"), "005": ("wheel", "edge", "acrobat"),
+    "006": ("autoQuit", "emptyApps"), "007": ("autoQuit", "watch"),
+    "008": ("badges", "doNotDisturb"), "009": ("restorePage", "pendingRestore", "restore"),
+    "010": ("click", "finderTools", "cut", "screenshots"), "011": ("choose", "multi"),
+    "012": ("finderTools", "canCopy", "canCreate"), "013": ("finderTools", "readHint", "notWritable"),
+    "014": ("finderTools", "offlineHint", "unavailable"), "014A": ("finderTools", "canCreate", "visible"),
+    "015": ("finderTools", "renewHint", "renew"), "015R": ("finderTools", "renewHint", "renew"),
+    "015A": ("finderTools", "visible", "canCreate"), "016": ("screenshots", "enableShot", "screenHint"),
+    "017": ("access", "recordingReady"), "018": ("access", "lostAccess", "ax")
+}
+if set(scenes) != set(ids):
+    raise SystemExit("Incomplete scene contract")
+failures = []
 for scene, width, mode in itertools.product(ids, (700,820,1024), ('light','dark')):
     name = root / 'matrix' / f'MM-{scene}-{width}-{mode}'
     data = json.loads(name.with_suffix('.json').read_text())
-    if not data['tree'] or data['id'] != name.name or data['pixels'] != [width * data['scale'],600 * data['scale']]:
-        raise SystemExit('Invalid window evidence: ' + name.name)
+    tree = data['tree']
+    if not tree or data['id'] != name.name or data['pixels'] != [width * data['scale'],600 * data['scale']]:
+        failures.append('Invalid window evidence: ' + name.name)
     if name.with_suffix('.png').stat().st_size < 1024:
-        raise SystemExit('Missing image: ' + name.name)
-print('132 window records collected. Visual review required.')
+        failures.append('Missing image: ' + name.name)
+    words = {item['label'] or item['value'] for item in tree}
+    headings = [item['label'] or item['value'] for item in tree if item['role'] == 'AXHeading']
+    title, *markers = scenes[scene]
+    if not headings or headings[0] != copy[title] or any(copy[key] not in words for key in markers):
+        failures.append('Wrong page or state: ' + name.name)
+    if title == 'finderTools':
+        paths = {word for word in words if word.startswith('/Volumes/')}
+        if len(paths) != 1 or Path(next(iter(paths))).name not in words:
+            failures.append('Directory detail does not match its current path: ' + name.name)
+    if scene == '018':
+        for key in ('wheel', 'autoQuit', 'cut'):
+            expected = copy['setupAction'].replace('%@', copy[key], 1).replace('%@', copy['ax'])
+            if not any(node['role'] == 'AXButton' and node['label'] == expected for node in tree):
+                failures.append('Ambiguous setup action: ' + name.name + ' ' + key)
+if failures:
+    raise SystemExit('\n'.join(failures))
+print('132 window records checked for dimensions, page and state. Visual review required.')
 PY

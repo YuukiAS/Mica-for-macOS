@@ -275,8 +275,28 @@ enum Isolation {
             try await settle()
             print("workflow width=\(width) clicks=6 keys=2 scrolls=0")
         }
+        // Exercise a row that moves into the attention group after a switch.
+        // Each press is sent once, with a postcondition before the next press.
+        win.setFrame(NSRect(x: 60, y: 80, width: 820, height: 600), display: true)
+        try await settle()
+        for (button, page) in [(Words.list, Page.autoQuit), (.overview, .home),
+                               (.scope, .badges), (.overview, .home)] {
+            try await click(button.text, in: win)
+            guard model.page == page else { exit(55) }
+        }
+        try await click(Words.enable.format(Words.click.text), in: win)
+        guard model.state.clickMate == .empty else { exit(56) }
+        try await click(Words.tools.text, in: win)
+        guard model.page == .click else { exit(57) }
+        try await click(Words.screenshots.text, in: win)
+        guard model.prefs.clickMate.features.screenshots,
+              model.state.missing[.clickMate(.screenshots)] == [.screenRecording],
+              model.state.activeFeatures.isEmpty else { exit(58) }
+        try await click(Words.undo.text, in: win)
+        guard model.state.clickMate == .empty, setup.guided.isEmpty else { exit(59) }
+        try snapshot(win, id: "undo-screenshots")
+
         setup.granted.insert(.screenRecording)
-        try await model.backend.send(.change(.module(.clickMate, true)))
         try await model.backend.send(.change(.feature(.screenshots, true)))
         try await settle()
         model.go(.menu)

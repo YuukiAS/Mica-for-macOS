@@ -119,7 +119,10 @@ struct Tools: View {
             Panel {
                 Row(grant.directory.lastPathComponent) {}
                 Text(model.displayPath(grant.directory)).font(.system(size: 12)).foregroundStyle(Palette.muted)
-                    .textSelection(.enabled).fixedSize(horizontal: false, vertical: true).padding(.bottom, 12)
+                    .textSelection(.enabled)
+                    // A retained selectable label can keep the previous directory's AX value.
+                    .id(grant.directory)
+                    .fixedSize(horizontal: false, vertical: true).padding(.bottom, 12)
                 Divider()
                 capability(.contextMenu, menu)
                 Divider()
