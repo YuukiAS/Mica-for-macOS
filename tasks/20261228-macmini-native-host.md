@@ -4,7 +4,7 @@
 
 ## 边界
 
-只修复本端开发分支的原生设置窗口和验证中直接暴露的问题。可改 App、Finder、Shared 中经统筹定稿的辅助功能键、Swift 编译所需的 Sources 及工程配置、scripts、Tests、Package.swift、本任务与本机记录和 docs/APP_ACCEPTANCE.md。保留后端接口、四个模块的独立开关、现有 U1 + I1 设计与文案字典、冻结源和旧助手。不引入新依赖。依据 ROADMAP、TODO、docs/APP.md 和 docs/BACKEND_ACCEPTANCE.md。当前 main 和候选均无独立 docs/contracts。
+只修复本端开发分支的原生设置窗口和验证中直接暴露的问题。可改 App、Finder、Shared 中经统筹定稿的文字键、Swift 编译和呈现已提交设置所需的 Sources 及工程配置、scripts、Tests、Package.swift、本任务与本机记录和 docs/APP_ACCEPTANCE.md。保留后端接口、四个模块的独立开关、现有 U1 + I1 设计与文案字典、冻结源和旧助手。不引入新依赖。依据 ROADMAP、TODO、docs/APP.md 和 docs/BACKEND_ACCEPTANCE.md。当前 main 和候选均无独立 docs/contracts。
 
 ## 验收
 
@@ -30,3 +30,9 @@
 - `63860ec` 在两份 PR 均无新复审意见、`main` 仍未接入原生壳时继续补验 #3。只改设置窗口、隔离场景和验证脚本。宿主视图负责最小尺寸，通用页接收未处理的 Home、End、Page Up 和 Page Down。
 - 先复现布局后窗口下限丢失和 End 不下滚。修复后 `bash scripts/verify-app.sh --navigation-only` 三档均通过。完整串行回归再次通过，离线 153/153、两套未签名构建、原生窗口矩阵 132/132。三档导航独立计数。已并排复看窗口图。
 - 本地模拟事件和首响应者保持见[通用页导航](../docs/APP_ACCEPTANCE.md#通用页导航)。未改真实登录项、键盘设置或桌面焦点。实际 Tab、空格及 VoiceOver 未验。
+
+## 跨模块撤销与重做
+
+- `7cdcb1d` 修复设置撤销不说明作用对象、撤销后仍提示撤销的问题。按统筹定稿采用“撤销更改（%@）”和“重做更改（%@）”。按钮可见标题与辅助名称取同一字符串。不改目录移除、文件移动和编辑器的专用撤销。
+- 与 #2 的关系仅在本分支扩充。除原有 Inspection.swift 外，Backend.swift 公开与 `undoID` 同源的目标和方向，BackendTests.swift 新增一次提交状态回归。#2 的 153 项加这一项为 154 项。先审 #2，保留其记录和测试，再核对 #3 的宿主及上述增量。
+- 已在最小窗口按真实应用入口复现跨页对象不明，随后用进程内局部事件核对取消、撤销、重做、新修改和替身配置。完整串行验收覆盖 154 项离线测试、未签名双构建、三档导航、跨页路径和原有 132 组场景，详见[验收记录](../docs/APP_ACCEPTANCE.md#跨模块撤销与重做)。
