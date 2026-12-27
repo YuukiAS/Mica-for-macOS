@@ -2,7 +2,19 @@
 
 [任务书](BACKEND.md) · [核心契约](CORE_CONTRACT.md) · [build 17 移植范围](BUILD17.md)
 
-## 2026-12-28 Mac mini 复核
+## 2026-12-28 Mac mini 复审修复
+
+[PR #2](https://github.com/YuukiAS/Mica-for-macOS/pull/2) 修复提交 `2f0c795`。在原 146 项上增加 6 项，合计 152 项通过。原有测试均保留。以下测试使用隔离目录和替身，不操作真实权限、通知偏好、键鼠或 Finder。
+
+| 模块 | 故障与验证 |
+| --- | --- |
+| Finder | 监听失效时立即更新菜单版本，旧剪切命令被拒绝，拷贝路径仍工作。投递移动前失焦则清除待移动对象，保留下一次剪切。 |
+| Auto Quit | 单个应用监听失败不会影响其他目标。缺少可选最小化属性的对话框仍然是窗口。AX 调用失败仍会拒绝快照，撤权会触发复查。 |
+| NoBadge | 通过真实监听回调合并连续通知。残缺 JSON 或文件替换空挡保留上次成功的状态，下一次有效快照触发更新。单独检验权限拒绝会停止观察。 |
+
+复审聚焦命令沿用下文的外置路径、单作业和禁止并行参数，过滤器为 `testWatchFailure|testDialogOptional|testTapFailure|testCutFocusRace|testFocusWatcher|testFocusFileReplacement`。随后执行 `bash scripts/verify-core.sh`。MicaBackend 30 项通过，含上述六项。其余三套共 122 项通过。
+
+## 2026-12-28 Mac mini 首轮复核
 
 在 `work/macmini-native-adapters-20261227` 上复用下述离线库，提取 `6d2f0c3` 的适配器和七项回归，不接入应用工程。用 Swift 6.4.2、macOS 27.2 SDK 串行运行 `bash scripts/verify-core.sh`，146 项通过，0 失败。MicaCore 30 项、MicaBackend 24 项、NoBadgeCore 85 项、ClickMate 7 项。七项增量覆盖登录失败后的重试、截图确认及部分输出、批量书签诊断、容器缺失、损坏命令和通道重连。
 
