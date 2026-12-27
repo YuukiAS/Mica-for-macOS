@@ -48,6 +48,7 @@ struct Tools: View {
             } else {
                 if model.needs(.clickMate(.finderTools)).contains(.finderExtension) {
                     Action(.openSettings) { model.guide(.finderExtension) }
+                        .accessibilityLabel(Words.setupAction.format(Words.finderTools.text, Words.finderExtension.text))
                 }
                 if model.folders.isEmpty {
                     Panel { Row(Words.folderEmpty.text, Words.parent.text) {} }

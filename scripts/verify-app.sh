@@ -50,6 +50,9 @@ if [[ "${1:-}" == --review ]]; then
 fi
 inspect lifecycle cold
 inspect lifecycle cold --background
+mkdir "$out/recovery"
+printf '{' >"$out/recovery/prefs.json"
+inspect recovery recovery
 inspect workflow workflow
 inspect matrix matrix
 python3 - "$out" <<'PY'

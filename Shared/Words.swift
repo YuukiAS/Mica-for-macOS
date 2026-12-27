@@ -52,6 +52,7 @@ enum Words: String, CaseIterable {
     case editPaste
     case selectAll
     case openSettings
+    case setupAction
     case enable
     case configure
     case removeItem

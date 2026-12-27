@@ -105,6 +105,12 @@ final class SettingsModel: ObservableObject {
         if !path.isEmpty { path.removeLast() }
     }
 
+    func escape() {
+        guard !saving else { return }
+        if state.capture != .idle && page == .screenshots { capture(.cancel) }
+        else { back() }
+    }
+
     func perform(_ operation: @escaping @MainActor () async throws -> Void) {
         guard !saving else { return }
         saving = true

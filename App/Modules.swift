@@ -81,13 +81,6 @@ struct Modules: View {
             }.map { .clickMate($0) }
     }
 
-    private func name(_ feature: MicaFeatureID) -> Words {
-        switch feature {
-        case .module(let id): id.name
-        case .clickMate(let id): id.name
-        }
-    }
-
     private func reason(_ feature: MicaFeatureID, _ need: MicaSetupRequirement) -> Words {
         switch need {
         case .fullDiskAccess: .diskHint
@@ -112,7 +105,7 @@ struct Modules: View {
             if relevant.isEmpty { Text(Words.noChecks.text) }
             else { Text(Words.impact.text).foregroundStyle(Palette.muted) }
             ForEach(relevant, id: \.self) { feature in
-                heading(name(feature))
+                heading(feature.displayName)
                 Panel {
                     ForEach(MicaSetupRequirement.allCases.filter { feature.requiredSetup.contains($0) }, id: \.self) { need in
                         let missing = model.needs(feature).contains(need)
@@ -122,6 +115,8 @@ struct Modules: View {
                             if missing {
                                 Text((lost ? Words.lostAccess : Words.needsSetup).text).foregroundStyle(Palette.warning)
                                 Action(need == .folderAccess ? .folders : .openSettings) { model.guide(need) }
+                                    .accessibilityLabel(need == .folderAccess ? Words.folders.text
+                                        : Words.setupAction.format(feature.displayName.text, need.label.text))
                             } else {
                                 Text((checked == .satisfied ? Words.allowed : Words.unknown).text)
                             }
@@ -267,6 +262,7 @@ struct Modules: View {
                 if model.state.recoveryPending {
                     Row(Words.pendingRestore.text, Words.restoreHint.text) {
                         Action(.openSettings) { model.guide(.fullDiskAccess) }
+                            .accessibilityLabel(Words.setupAction.format(Words.badges.text, Words.disk.text))
                         Action(.restore) { model.send(.restoreBadges) }
                     }
                 } else {
@@ -344,6 +340,8 @@ struct FeatureGuidance: View {
         ForEach(model.needs(feature), id: \.self) { requirement in
             Row(Words.missing.format(requirement.label.text)) {
                 Action(requirement == .folderAccess ? .choose : .openSettings) { model.guide(requirement) }
+                    .accessibilityLabel(requirement == .folderAccess ? Words.choose.text
+                        : Words.setupAction.format(feature.displayName.text, requirement.label.text))
             }.foregroundStyle(Palette.warning)
         }
     }

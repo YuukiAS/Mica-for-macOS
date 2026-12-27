@@ -104,6 +104,15 @@ extension ClickMateFeatureID {
     }
 }
 
+extension MicaFeatureID {
+    var displayName: Words {
+        switch self {
+        case .module(let id): id.name
+        case .clickMate(let id): id.name
+        }
+    }
+}
+
 extension SettingsModel {
     func needs(_ feature: MicaFeatureID) -> [MicaSetupRequirement] {
         MicaSetupRequirement.allCases.filter { state.missing[feature]?.contains($0) == true }
@@ -181,11 +190,7 @@ struct Settings: View {
         .background(Palette.surface)
         .tint(.accentColor)
         .transaction { if reduceMotion { $0.disablesAnimations = true } }
-        .onExitCommand {
-            guard !model.saving else { return }
-            if model.state.capture != .idle && model.page == .screenshots { model.capture(.cancel) }
-            else { model.back() }
-        }
+        .onExitCommand { model.escape() }
         .onChange(of: model.page) { _, new in
             if new == .home { restoreFocus() }
         }
@@ -223,7 +228,7 @@ struct Settings: View {
                 if model.page != .task, model.state.file != nil || !model.state.moves.isEmpty || !model.archives.isEmpty {
                     Action(.task) { model.go(.task) }
                 }
-                if model.page != .general {
+                if model.state.started, model.page != .general {
                     Action(.general, "slider.horizontal.3") { model.go(.general) }
                 }
             }.padding(.horizontal, 20).disabled(model.saving)
@@ -289,6 +294,7 @@ struct Settings: View {
         let sub = need.map { Words.missing.format($0.label.text) }
             ?? reason?.text ?? (id == .clickMate ? model.directoryIssue?.text : nil) ?? hint.text
         let link: Words = recovery ? .showRestore : (need != nil ? .openSettings : (directory ? .folders : action))
+        let label = need.flatMap { link == .openSettings ? Words.setupAction.format(id.name.text, $0.label.text) : nil }
         return HStack(spacing: 12) {
             Image(systemName: symbol).font(.system(size: 19)).foregroundStyle(.white)
                 .frame(width: 40, height: 40)
@@ -307,7 +313,9 @@ struct Settings: View {
                 if recovery { model.go(.recovery) }
                 else if let need { model.guide(need) }
                 else { model.go(directory ? .folders : page) }
-            }.frame(width: 116, alignment: .trailing)
+            }
+            .accessibilityLabel(label ?? link.text)
+            .frame(width: 116, alignment: .trailing)
             Toggle(Words.enable.format(id.name.text), isOn: Binding(
                 get: { model.prefs.modules[id] },
                 set: { returnTo = id; model.change(.module(id, $0)) }))

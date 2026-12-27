@@ -50,7 +50,7 @@ enum Isolation {
 
     static func preflight() {
         guard let mode = env["MICA_INSPECT"],
-              ["cold", "workflow", "matrix", "interactive", "review"].contains(mode) else { exit(9) }
+              ["cold", "workflow", "matrix", "interactive", "review", "recovery"].contains(mode) else { exit(9) }
         _ = root
         print("ISOLATED_START mode=\(mode)")
         // Bound even a modal run-loop stall to this process.
@@ -73,6 +73,10 @@ enum Isolation {
                 RunLoop.main.perform { MainActor.assumeIsolated { NSApp.terminate(nil) } }
                 return
             }
+            if env["MICA_INSPECT"] == "recovery" {
+                guard let win = delegate.window, win.isVisible else { exit(12) }
+                try await recovery(win, model)
+            }
             if background {
                 guard delegate.window == nil, setup.guided.isEmpty else { exit(11) }
                 _ = delegate.applicationShouldHandleReopen(NSApp, hasVisibleWindows: false)
@@ -88,11 +92,17 @@ enum Isolation {
                 try await workflow(win, model)
             } else if env["MICA_INSPECT"] == "matrix" {
                 try await matrix(win, model)
-            } else {
+            } else if env["MICA_INSPECT"] == "cold" {
                 let app = model.backend
                 if background {
-                    guard app.state.preferences.autoQuit.excluded.contains("com.colliderli.iina") else { exit(15) }
+                    guard app.state.preferences.autoQuit.excluded.contains("com.colliderli.iina"),
+                          app.state.preferences.modules.autoQuit, app.state.running.isEmpty,
+                          Set(setup.checked) == [.accessibility], setup.guided.isEmpty,
+                          app.state.missing[.module(.autoQuit)] == [.accessibility] else { exit(15) }
                 } else {
+                    guard app.state.preferences == .defaults, app.state.running.isEmpty,
+                          setup.checked.isEmpty, setup.guided.isEmpty else { exit(19) }
+                    try snapshot(win, id: "fresh")
                     try await app.send(.change(.module(.autoQuit, true)))
                     try await app.send(.change(.add("com.colliderli.iina")))
                     try await app.send(.change(.exclude("com.colliderli.iina", true)))
@@ -110,6 +120,25 @@ enum Isolation {
             print("ISOLATED_FAILURE \(type(of: error))")
             exit(18)
         }
+    }
+
+    // Enter through the actual failed startup screen and retry a file repaired
+    // outside the app. Only the harness replaces its own malformed fixture.
+    private static func recovery(_ win: NSWindow, _ model: SettingsModel) async throws {
+        guard !model.state.started, model.state.lastError == .corruptPreferences,
+              setup.checked.isEmpty, setup.guided.isEmpty, model.state.running.isEmpty else { exit(52) }
+        try snapshot(win, id: "unreadable")
+        try await click(Words.retry.text, in: win)
+        guard !model.state.started, model.state.lastError == .corruptPreferences,
+              model.state.retryID != nil, setup.checked.isEmpty, setup.guided.isEmpty else { exit(53) }
+        let url = root.appendingPathComponent("prefs.json")
+        try FileManager.default.moveItem(at: url, to: root.appendingPathComponent("original-invalid.json"))
+        try FileMicaPreferencesStore(fileURL: url).save(.defaults)
+        try await click(Words.retry.text, in: win)
+        guard model.state.started, model.state.lastError == nil, model.state.retryID == nil,
+              model.state.running.isEmpty, model.prefs == .defaults, setup.checked.isEmpty,
+              setup.guided.isEmpty, model.page == .home else { exit(54) }
+        try snapshot(win, id: "recovered")
     }
 
     // Each argument is a local window action. Only the application sees these NSEvents.
@@ -225,8 +254,8 @@ enum Isolation {
             guard model.page == .autoQuit else { exit(41) }
             try await click(Words.enabled.text, in: win)
             guard model.prefs.modules.autoQuit, !model.state.running.contains(.module(.autoQuit)) else { exit(42) }
-            try await click(Words.openSettings.text, in: win)
-            guard setup.guided.last == .accessibility else { exit(43) }
+            let setupLabel = Words.setupAction.format(Words.autoQuit.text, Words.ax.text)
+            guard actions(win).contains(where: { $0.0 == setupLabel }), setup.guided.isEmpty else { exit(43) }
             setup.granted.insert(.accessibility)
             model.refresh()
             try await settle()
@@ -244,7 +273,7 @@ enum Isolation {
             setup.granted.remove(.accessibility)
             try await model.backend.send(.change(.module(.autoQuit, false)))
             try await settle()
-            print("workflow width=\(width) clicks=7 keys=2 scrolls=0")
+            print("workflow width=\(width) clicks=6 keys=2 scrolls=0")
         }
         setup.granted.insert(.screenRecording)
         try await model.backend.send(.change(.module(.clickMate, true)))
@@ -255,7 +284,11 @@ enum Isolation {
         cancelSelection = true
         model.startSelection(false)
         try await settle()
-        guard model.page == .menu, win.isVisible, model.state.capture == .idle, io.outputCount == 0 else { exit(49) }
+        guard model.page == .menu, win.isVisible, model.state.capture == .idle, io.outputCount == 0 else {
+            print("cancel failed", model.page, win.isVisible, model.state.capture, io.outputCount)
+            try snapshot(win, id: "cancel-failed")
+            exit(49)
+        }
         cancelSelection = false
     }
 

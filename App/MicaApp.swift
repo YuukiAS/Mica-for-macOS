@@ -19,6 +19,23 @@ enum MicaApp {
     }
 }
 
+// SwiftUI's onExitCommand needs focus inside its view hierarchy. A window with
+// no focused control must still allow Esc to return one level.
+@MainActor
+private final class SettingsWindow: NSWindow {
+    weak var model: SettingsModel?
+
+    override func sendEvent(_ event: NSEvent) {
+        if event.type == .keyDown, event.keyCode == 53,
+           event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty,
+           attachedSheet == nil, !(firstResponder is NSText), let model, model.page != .home {
+            if !event.isARepeat { model.escape() }
+            return
+        }
+        super.sendEvent(event)
+    }
+}
+
 @MainActor
 final class ApplicationDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private(set) var model: SettingsModel?
@@ -72,9 +89,10 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
     @objc func showSettings() {
         if window != nil { model?.refresh() }
         if window == nil {
-            let win = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 820, height: 600),
+            let win = SettingsWindow(contentRect: NSRect(x: 0, y: 0, width: 820, height: 600),
                 styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                 backing: .buffered, defer: false)
+            win.model = model
             win.isReleasedWhenClosed = false
             win.title = Words.settings.text
             win.titleVisibility = .hidden
@@ -119,8 +137,8 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
         guard let model, selecting == nil, model.state.activeFeatures.contains(.screenshots) else { return }
         let wasVisible = window?.isVisible == true
         window?.orderOut(nil)
-        let finish: (CaptureArea?) -> Void = { [weak self, weak model] area in
-            guard let self, let model else { return }
+        let finish: (CaptureArea?) -> Void = { [weak self] area in
+            guard let self, let model = self.model else { return }
             selecting = nil
             Task {
                 guard let area else {

@@ -50,6 +50,7 @@
   "editPaste": "粘贴",
   "selectAll": "全选",
   "openSettings": "打开系统设置",
+  "setupAction": "%@ 需要%@，打开系统设置",
   "enable": "启用%@",
   "configure": "配置%@",
   "removeItem": "移除%@",
