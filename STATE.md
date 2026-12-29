@@ -2,7 +2,15 @@
 
 ## Mac mini
 
-本次任务为[原生设置窗口与关闭权限下的回归](tasks/20261228-macmini-native-host.md)。分支 `work/macmini-native-host-20261228`，目标 `main`。 [PR #3](https://github.com/YuukiAS/Mica-for-macOS/pull/3) 已开，待复审。前次[适配器复核 #2](https://github.com/YuukiAS/Mica-for-macOS/pull/2) 有重叠，独立保留，不合并。
+### 2026-12-30 后台整合
+
+`work/macmini-consolidate-20261229` 从 [PR #3](https://github.com/YuukiAS/Mica-for-macOS/pull/3) 的 `d6d0b24` 建立，目标为 `main`。保留[原生宿主记录](tasks/20261228-macmini-native-host.md)，从 [PR #2](https://github.com/YuukiAS/Mica-for-macOS/pull/2) 的 `2812885` 只补入[适配器复核记录](tasks/20261228-macmini-native-adapters.md)。两份 PR 均保留，未合并。[后端验收记录](docs/BACKEND_ACCEPTANCE.md)中的 139 项是早期基线。
+
+按 ASKS #A6a，本轮内置盘可用空间硬停线从 30 GiB 调整为 15 GiB，16.5 GiB 预停。仅运行无窗口检查。Personal Team 签名、安装和真实系统权限验证后置。
+
+静态检查通过，覆盖 287 个文字键、9 个 Swift 文件和 26 个 Finder 命令。20 分钟内的 121 次采样均为 2 级内存压力，任务在编译前退出（75）。本轮离线测试执行 0/162，未签名构建执行 0/2。待压力恢复正常后，串行运行 `bash scripts/verify-core.sh`、`bash scripts/build-candidate.sh Release unsigned` 和 `bash scripts/build-candidate.sh Isolation unsigned`。
+
+12 月 28 日的[原生验收记录](docs/APP_ACCEPTANCE.md)显示离线 162/162、两套未签名构建通过。本轮用现有检查器复核了全部 132 组记录，尺寸、页面和状态均通过。隔离模式仍会创建可见窗口，本轮新跑 0/132。
 
 ### 2026-12-28 原生候选
 
