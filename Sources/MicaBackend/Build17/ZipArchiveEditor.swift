@@ -8,6 +8,8 @@ import zlib
 /// records the user changed. ZIP64, encrypted and multi-disk archives are
 /// deliberately rejected rather than risking a lossy rewrite.
 enum ZipArchiveEditor {
+    static let maximumEntryBytes = 32 * 1024 * 1024
+
     enum CompressionMethod: UInt16, Equatable {
         case store = 0
         case deflate = 8
@@ -65,11 +67,15 @@ enum ZipArchiveEditor {
         case unsupported(String)
         case entryNotFound(String)
         case corruptEntry(String)
+        case entryTooLarge
+        case excessiveExpansion
         case verificationFailed(String)
 
         var errorDescription: String? {
             switch self {
             case let .invalidArchive(message), let .unsupported(message), let .corruptEntry(message), let .verificationFailed(message): message
+            case .entryTooLarge: "The ZIP entry exceeds the editor's size limit."
+            case .excessiveExpansion: "The ZIP entry exceeds the allowed expansion ratio."
             case let .entryNotFound(name): "The archive does not contain \(name)."
             }
         }
@@ -108,7 +114,7 @@ enum ZipArchiveEditor {
         let expanded: Data
         switch entry.compressionMethod {
         case .store:
-            expanded = payload
+            expanded = Data(payload)
         case .deflate:
             expanded = try inflateRaw(payload, expectedSize: Int(entry.uncompressedSize))
         }
@@ -402,7 +408,8 @@ private extension ZipArchiveEditor {
         let payloadStart = offset + 30 + nameLength + extraLength
         let payloadEnd = payloadStart + Int(entry.compressedSize)
         guard payloadStart >= offset, payloadEnd <= data.count else { throw Error.invalidArchive("ZIP entry data is truncated.") }
-        return data.subdata(in: payloadStart ..< payloadEnd)
+        // Slice the mapped archive without copying an untrusted compressed length.
+        return data[payloadStart ..< payloadEnd]
     }
 
     static func verify(archiveURL: URL, expectedContents: Data, changedEntry: Entry, originalEntries: [Entry]) throws {
@@ -472,6 +479,14 @@ private extension ZipArchiveEditor {
     }
 
     static func inflateRaw(_ input: Data, expectedSize: Int) throws -> Data {
+        // Give small, repetitive XML parts 1 MiB of headroom. Both input
+        // counts fit classic ZIP's UInt32 fields and multiplication uses 64-bit Int.
+        func checkLimits(output: Int, compressed: Int) throws {
+            guard output <= maximumEntryBytes else { throw Error.entryTooLarge }
+            guard output <= max(1024 * 1024, compressed * 512) else { throw Error.excessiveExpansion }
+        }
+        try checkLimits(output: expectedSize, compressed: input.count)
+
         var stream = z_stream()
         guard inflateInit2_(&stream, -MAX_WBITS, ZLIB_VERSION, Int32(MemoryLayout<z_stream>.size)) == Z_OK else {
             throw Error.corruptEntry("Could not initialize ZIP decompression.")
@@ -482,22 +497,27 @@ private extension ZipArchiveEditor {
             stream.next_in = UnsafeMutablePointer<Bytef>(mutating: inputBuffer.bindMemory(to: Bytef.self).baseAddress)
             stream.avail_in = uInt(input.count)
             var result = Data()
-            result.reserveCapacity(expectedSize)
+            let capacity = 32_768
+            var chunk = [UInt8](repeating: 0, count: capacity)
             repeat {
-                let capacity = 32_768
-                var chunk = [UInt8](repeating: 0, count: capacity)
                 let resultStatus = chunk.withUnsafeMutableBytes { outputBuffer -> Int32 in
                     stream.next_out = outputBuffer.bindMemory(to: Bytef.self).baseAddress
                     stream.avail_out = uInt(capacity)
                     return inflate(&stream, Z_NO_FLUSH)
                 }
-                result.append(contentsOf: chunk.prefix(chunk.count - Int(stream.avail_out)))
                 guard resultStatus == Z_OK || resultStatus == Z_STREAM_END else {
                     throw Error.corruptEntry("Could not decompress ZIP entry data.")
                 }
-                if resultStatus == Z_STREAM_END { break }
+                let produced = capacity - Int(stream.avail_out)
+                let total = result.count + produced
+                // Count bytes zlib consumed, so padding cannot dilute the ratio.
+                try checkLimits(output: total, compressed: Int(stream.total_in))
+                guard total <= expectedSize, resultStatus != Z_STREAM_END || total == expectedSize else {
+                    throw Error.corruptEntry("ZIP entry size does not match its directory record.")
+                }
+                result.append(contentsOf: chunk.prefix(produced))
+                if resultStatus == Z_STREAM_END { return result }
             } while true
-            return result
         }
     }
 

@@ -2,7 +2,33 @@
 
 [任务书](BACKEND.md) / [核心契约](CORE_CONTRACT.md) / [build 17 移植范围](BUILD17.md)
 
-## 本轮实测
+以下三节来自 [PR #2 的提交 `2812885814f5b6086b86c1268063dbe14cd20d1e`](https://github.com/YuukiAS/Mica-for-macOS/blob/2812885814f5b6086b86c1268063dbe14cd20d1e/docs/BACKEND_ACCEPTANCE.md#L5-L28)。146、152 和 153 分别是各次离线验收的总数，包含重复用例，不能相加。
+
+## 2026-12-28 · 专注快照替换时复查权限
+
+[PR #2](https://github.com/YuukiAS/Mica-for-macOS/pull/2) 的 `5647bae` 修复了 [PR #3](https://github.com/YuukiAS/Mica-for-macOS/pull/3) 复审发现的共用问题。模拟权限层调用与生产相同的 `DiskFocus.accessible`。临时移走 Assertions.json 后发出 `.recheck`，观察保持运行，旧角标保持不变。写回有效数据后自动恢复。通知存储不可访问时仍拒绝操作。未读取用户的通知设置。
+
+`BadgeTests` 聚焦两项修复前均失败，修复后均通过。单作业运行 `bash scripts/verify-core.sh`，MicaCore 30、MicaBackend 31、NoBadgeCore 85、ClickMate 7，共 153/153，含两项聚焦回归。
+
+## 2026-12-28 Mac mini 复审修复
+
+[PR #2](https://github.com/YuukiAS/Mica-for-macOS/pull/2) 修复提交 `2f0c795`。在原 146 项上增加 6 项，合计 152 项通过。原有测试均保留。以下测试使用隔离目录和替身，不操作真实权限、通知偏好、键鼠或 Finder。
+
+| 模块 | 故障与验证 |
+| --- | --- |
+| Finder | 监听失效时立即更新菜单版本，旧剪切命令被拒绝，拷贝路径仍工作。投递移动前失焦则清除待移动对象，保留下一次剪切。 |
+| Auto Quit | 单个应用监听失败不会影响其他目标。缺少可选最小化属性的对话框仍然是窗口。AX 调用失败仍会拒绝快照，撤权会触发复查。 |
+| NoBadge | 通过真实监听回调合并连续通知。残缺 JSON 或文件替换空挡保留上次成功的状态，下一次有效快照触发更新。单独检验权限拒绝会停止观察。 |
+
+复审聚焦命令沿用下文的外置路径、单作业和禁止并行参数，过滤器为 `testWatchFailure|testDialogOptional|testTapFailure|testCutFocusRace|testFocusWatcher|testFocusFileReplacement`。随后执行 `bash scripts/verify-core.sh`。MicaBackend 30 项通过，含上述六项。其余三套共 122 项通过。
+
+## 2026-12-28 Mac mini 首轮复核
+
+在 `work/macmini-native-adapters-20261227` 上复用下述离线库，提取 `6d2f0c3` 的适配器和七项回归，不接入应用工程。用 Swift 6.4.2、macOS 27.2 SDK 串行运行 `bash scripts/verify-core.sh`，146 项通过，0 失败。MicaCore 30 项、MicaBackend 24 项、NoBadgeCore 85 项、ClickMate 7 项。七项增量覆盖登录失败后的重试、截图确认及部分输出、批量书签诊断、容器缺失、损坏命令和通道重连。
+
+本页编号沿用 [后端任务书](BACKEND.md)，仅描述离线行为。应用画面、签名宿主与实际外设仍需另验。
+
+## 早期后端基线
 
 工作分支 `codex/mica-launch-backend` 从 `c9ff6c6` 开始。代码截至 `caf939b`，使用现有 Swift 6.4.2 和 macOS 27.2 SDK，以 macOS 15 为最低目标。单作业串行运行 `bash scripts/verify-core.sh`，139 项通过，0 失败。MicaCore 30 项、MicaBackend 17 项、冻结 NoBadgeCore 85 项、冻结 ClickMate 7 项。核心隔离正反例、UI 与部署边界、敏感信息、两份冻结清单和兼容资源检查通过。
 
