@@ -2,6 +2,8 @@ import Foundation
 
 public struct AutoQuitConfiguration: Codable, Equatable, Sendable {
     public var allowlist: Set<String>
+    public var excluded: Set<String> = []
+    public var monitored: Set<String> { allowlist.subtracting(excluded) }
 
     public init(allowlist: Set<String> = []) {
         self.allowlist = allowlist
@@ -14,12 +16,13 @@ public struct AutoQuitConfiguration: Codable, Equatable, Sendable {
     ]
 
     private enum CodingKeys: String, CodingKey {
-        case allowlist
+        case allowlist, excluded
     }
 
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         allowlist = try container.decodeIfPresent(Set<String>.self, forKey: .allowlist) ?? []
+        excluded = try container.decodeIfPresent(Set<String>.self, forKey: .excluded) ?? []
     }
 }
 

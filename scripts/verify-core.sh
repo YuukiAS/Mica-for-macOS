@@ -7,8 +7,12 @@ cd "$repo"
 # An explicit build root must already exist. Never create a missing mount point.
 verify_package() {
     local name="$1" package="$2" root
-    local -a args=(--package-path "$package" --jobs 1)
+    local -a args=(--package-path "$package" --jobs 1 --no-parallel -Xswiftc -j1 --disable-automatic-resolution)
     if [ "${MICA_BUILD_ROOT+x}" = x ]; then
+        if [[ "$(sysctl -n kern.memorystatus_vm_pressure_level)" != 1 ]]; then
+            echo "Memory pressure warning. Pausing before $name." >&2
+            return 75
+        fi
         case "$MICA_BUILD_ROOT" in
             /*) ;;
             *) printf 'MICA_BUILD_ROOT must be an absolute directory.\n' >&2; return 1 ;;
@@ -24,6 +28,13 @@ verify_package() {
 }
 
 command -v rg >/dev/null || { printf 'Missing ripgrep.\n' >&2; exit 1; }
+bash scripts/check-boundary.sh
+if [[ -d Mica.xcodeproj ]]; then
+    python3 scripts/check-native.py
+    bash -n scripts/build-candidate.sh
+    bash -n scripts/check-package.sh
+    bash -n scripts/verify-app.sh
+fi
 verify_package mica .
 verify_package nobadge legacy/nobadge-core
 verify_package clickmate legacy/clickmate-core
@@ -49,18 +60,6 @@ do
     [ -f "$required" ] || { printf 'Missing required core artifact: %s\n' "$required" >&2; exit 1; }
 done
 
-forbidden_artifacts="$(find "$repo" \
-    -path "$repo/.git" -prune -o \
-    -path '*/.build' -prune -o \
-    -path "$repo/legacy/ctrl-wheel" -prune -o \
-    \( -name '*.xcodeproj' -o -name project.pbxproj -o -name '*.entitlements' \
-       -o -name '*.app' -o -name '*FinderExtension*' -o -name '*FinderSync*' \
-       -o -name install.sh -o -name uninstall.sh -o -name deploy.sh \) -print)"
-[ -z "$forbidden_artifacts" ] || {
-    printf 'Forbidden pre-UI artifact found:\n%s\n' "$forbidden_artifacts" >&2
-    exit 1
-}
-
 # rg returns 1 only for a clean scan. Propagate missing inputs and I/O errors.
 forbidden_match() {
     local status
@@ -73,16 +72,6 @@ forbidden_match() {
     fi
 }
 
-if forbidden_match -n 'import SwiftUI|^[[:space:]]*import AppKit|:[[:space:]]*View[[:space:]]*\{' Sources Tests; then
-    printf 'UI code is forbidden in the pre-UI core.\n' >&2
-    exit 1
-fi
-
-if forbidden_match -n 'AXIsProcessTrusted|CGRequestScreenCaptureAccess|x-apple\.systempreferences|SMAppService|NSWorkspace[^\n]*open' Sources Tests; then
-    printf 'Real permission, System Settings, or deployment integration is forbidden in the core.\n' >&2
-    exit 1
-fi
-
 if forbidden_match -n --hidden --glob '!.git/**' --glob '!**/.build/**' \
     'BEGIN (RSA|OPENSSH|EC) PRIVATE KEY|AKIA[0-9A-Z]{16}|ghp_[A-Za-z0-9]{20,}|client_secret[[:space:]]*=' .; then
     printf 'Potential secret found.\n' >&2
@@ -90,4 +79,5 @@ if forbidden_match -n --hidden --glob '!.git/**' --glob '!**/.build/**' \
 fi
 
 bash -n scripts/verify-core.sh
-printf 'Mica pre-UI core verification passed.\n'
+bash -n scripts/check-boundary.sh
+printf 'Mica offline library verification passed.\n'

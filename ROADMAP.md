@@ -21,7 +21,7 @@ Mica for macOS owns macOS desktop app enhancements and system integration, inclu
 
 Gemini and Notion on macOS are primary workflows. Start with [copying a Gemini answer into Notion](TODO.md#gemini-回答复制到-notion), then [changing the colors of an existing Notion equation block](TODO.md#notion-独立公式块改色). Also support [exporting an entire Gemini desktop conversation](TODO.md#gemini-macos-客户端对话导出). [Temporary Gemini highlights](TODO.md#gemini-临时高亮与-pdf-导出) stay in memory during reading and travel with the exported PDF. Reopening a chat does not require restoring marks. Verify in-app selection and placement separately from PDF rendering. Each workflow needs its own toggle and desktop acceptance. Use Mica for Web as a reference for formatting and as a fallback. Verify what each client actually exposes before choosing an integration method.
 
-These priorities have no assigned release yet. The four-module v1.0 scope and the Phase 1A approval requirement still apply. [TODO.md](TODO.md) tracks the desktop work and additional migration checks. This roadmap retains the release sequence, local transfers and companion software lists.
+These priorities have no assigned release yet. The four-module v1.0 scope remains unchanged. [TODO.md](TODO.md) tracks the desktop work and additional migration checks. This roadmap retains the release sequence, local transfers and companion software lists.
 
 ## Product identity
 
@@ -336,15 +336,17 @@ Deferred at the end of Phase 1A0 (see the backend update below):
 - real Finder, screenshot, application, badge and event-tap adapters;
 - real-device regression.
 
-Phase 1B, 1C and 1D are not complete. Only their command-line-testable core prerequisites and frozen migration baselines were completed here.
+This milestone covered the core prerequisites and frozen migration baselines only.
 
 ## Backend integration before the app shell
 
-[Current task and acceptance criteria](docs/BACKEND.md) cover the SwiftPM backend portions of 1A–1D. Implement and compile platform adapters separately from MicaCore. Exercise them through isolated tests. Signed targets, UI, real permissions, deployment and live regression remain deferred. Track backend completion separately from those milestones.
+[Backend scope](docs/BACKEND.md) / [Integration, tests and remaining host checks](docs/BACKEND_ACCEPTANCE.md)
 
-## Phase 1A — unified shell, settings and permission UX (DEFERRED)
+The SwiftPM product MicaBackend owns the four adapters, settings lifecycle and Finder communication. MicaCore remains independent of the platform. Use the serial verification command in the integration guide. The app, signed extension, UI, actual permissions and live regression are separate milestones.
 
-Status: **DEFERRED until explicit user approval of the UI/Xcode phase**
+## Phase 1A — unified shell, settings and permission UX
+
+Phase 1A is in progress. The Xcode project connects the four modules to a single settings host and embeds Finder Sync. See [candidate checks](docs/APP_ACCEPTANCE.md), the [native brief](docs/APP.md) and the [review protocol](docs/APP_REVIEW.md). Phase 2 covers deployment and real permissions.
 
 Goal: establish the real Mica application architecture before feature migration.
 
@@ -357,7 +359,7 @@ Work:
 5. implement persisted top-level toggles and setup-required runtime states;
 6. implement user-initiated permission/setup flows;
 7. ensure login launch never opens settings or permission prompts;
-8. create the embedded Finder Sync extension target shell and Mica App Group/entitlement plan;
+8. build and embed Finder Sync with the Mica App Group and target-specific entitlements, then verify it in isolation;
 9. establish test seams for permissions and module lifecycle;
 10. do not migrate or replace any deployed legacy app yet.
 
@@ -372,7 +374,7 @@ Acceptance:
 
 ## Phase 1B — Ctrl Wheel + Auto Quit
 
-Status: **NOT COMPLETE — core policies are ready; live app integration is deferred**
+Status: **SwiftPM adapter implemented. Signed host and live regression pending.**
 
 Goal: migrate the small modules first.
 
@@ -392,7 +394,7 @@ Acceptance:
 
 ## Phase 1C — NoBadge migration
 
-Status: **NOT COMPLETE — frozen core/config contract is ready; live integration is deferred**
+Status: **SwiftPM adapter implemented. Signed host and live regression pending.**
 
 Goal: migrate NoBadge core/recovery without standalone-product baggage.
 
@@ -414,7 +416,7 @@ Acceptance:
 
 ## Phase 1D — ClickMate migration
 
-Status: **NOT COMPLETE — backend subset/config contract is ready; Finder/UI integration is deferred**
+Status: **SwiftPM adapter implemented. Signed host and live regression pending.**
 
 Goal: migrate validated ClickMate into Mica while reducing redundant app/helper infrastructure.
 
