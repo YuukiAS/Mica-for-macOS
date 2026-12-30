@@ -108,9 +108,9 @@ private enum FileWork: Sendable {
             let archive = try ZipArchiveEditor.open(url)
             if let entry {
                 guard let item = archive.entries.first(where: { $0.name == entry }),
-                      item.uncompressedSize <= 32 * 1024 * 1024 else { throw BackendError.fileOperation }
+                      item.uncompressedSize <= ZipArchiveEditor.maximumEntryBytes else { throw BackendError.fileOperation }
                 if let data {
-                    guard data.count <= 32 * 1024 * 1024 else { throw BackendError.fileOperation }
+                    guard data.count <= ZipArchiveEditor.maximumEntryBytes else { throw BackendError.fileOperation }
                     try Task.checkCancellation()
                     if let expected {
                         let current = try ZipArchiveEditor.readEntry(named: entry, from: archive)
